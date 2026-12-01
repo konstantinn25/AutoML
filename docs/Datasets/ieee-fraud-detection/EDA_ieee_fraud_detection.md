@@ -1,6 +1,6 @@
 # IEEE-CIS Fraud Detection - результат исследования
 
-Задача исследования - определить особенности данных финансовых транзакций и сложности настройки AutoML для выявления мошеннических операций. Целевая переменная `isFraud`: 1 - мошенничество, 0 - обычная операция.
+Задача исследования - определить особенности данных финансовых транзакций и сложности настройки AutoML для выявления мошеннических операций. Таргет `isFraud`: 1 - мошенничество, 0 - обычная операция.
 
 Данные: [IEEE-CIS Fraud Detection (Kaggle)](https://www.kaggle.com/competitions/ieee-fraud-detection/data), опубликованы на основе данных Vesta Corporation. Исходный файл [ieee-fraud-detection.zip](https://drive.google.com/file/d/1qRvDwZR54C_vmY2f0UfQMf_aEYStVppc/view?usp=drive_link). Расчёты и графики приводятся в `EDA_ieee_fraud_detection.ipynb`.
 
