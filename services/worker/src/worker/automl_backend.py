@@ -1,6 +1,10 @@
 from autogluon.tabular import TabularDataset, TabularPredictor
 from autogluon.tabular.registry import ag_model_registry
-from configuration_builder import build_base_config, build_settings, validate_task_metric
+from configuration_builder import (
+    build_base_config,
+    build_settings,
+    validate_task_metric,
+)
 from autogluon.core.utils import infer_eval_metric, infer_problem_type
 from autogluon.core.metrics import get_metric
 
@@ -15,7 +19,9 @@ def get_validation_params(config, tuning_data=None):
 
     if folds is not None:
         if type(folds) is not int or (folds != 0 and not 2 <= folds <= 10):
-            raise ValueError("num_bag_folds должен быть равен 0 или целому числу от 2 до 10.")
+            raise ValueError(
+                "num_bag_folds должен быть равен 0 или целому числу от 2 до 10."
+            )
 
     if mode == "holdout":
         if folds not in (None, 0):
@@ -35,13 +41,19 @@ def get_validation_params(config, tuning_data=None):
     holdout_frac = config.get("holdout_frac")
     if holdout_frac is not None:
         if type(holdout_frac) not in (int, float) or not 0 < holdout_frac <= 0.5:
-            raise ValueError("holdout_frac должен быть числом больше 0 и не больше 0.5.")
+            raise ValueError(
+                "holdout_frac должен быть числом больше 0 и не больше 0.5."
+            )
 
         if tuning_data is not None:
-            raise ValueError("Укажи либо holdout_frac, либо готовую выборку tuning_data.")
+            raise ValueError(
+                "Укажи либо holdout_frac, либо готовую выборку tuning_data."
+            )
 
         if folds is not None and folds >= 2:
-            raise ValueError("При обычном bagging параметр holdout_frac не используется.")
+            raise ValueError(
+                "При обычном bagging параметр holdout_frac не используется."
+            )
 
         params["holdout_frac"] = holdout_frac
 
@@ -103,7 +115,7 @@ def train_model(train_data, config, tuning_data=None):
     time_limit = config["time_limit"]
     if type(time_limit) is not int or time_limit <= 0:
         raise ValueError("time_limit должен быть положительным целым числом секунд.")
-    
+
     problem_type = config.get("problem_type")
     eval_metric = config.get("eval_metric")
     extra_metrics = config.get("extra_metrics", [])
@@ -115,7 +127,9 @@ def train_model(train_data, config, tuning_data=None):
 
         label = config["label"]
         if label not in train_data.columns:
-            raise ValueError(f"Целевой столбец {label!r} отсутствует в обучающих данных.")
+            raise ValueError(
+                f"Целевой столбец {label!r} отсутствует в обучающих данных."
+            )
 
         type_for_validation = infer_problem_type(train_data[label], silent=True)
 

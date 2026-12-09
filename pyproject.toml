@@ -1,9 +1,47 @@
 [project]
 name = "automl"
 version = "0.1.0"
-requires-python = ">=3.13,<3.14"
-dependencies = [
-    "autogluon.tabular[lightgbm]==1.6.3",
-    "pandas>=2.3.3",
-    "scikit-learn>=1.9.1",
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv.workspace]
+members = ["packages/*", "services/*"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "I", "B", "C4", "UP", "SIM", "ARG", "PTH",
+]
+ignore = ["E501"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+
+[tool.mypy]
+python_version = "3.12"
+python_executable = ".venv/bin/python"
+strict = true
+disallow_any_generics = true
+disallow_subclassing_any = true
+warn_return_any = true
+# Потом, возможно, усилим
+disallow_any_unimported = false
+disallow_untyped_decorators = false
+
+[tool.basedpyright]
+venvPath = "."
+venv = ".venv"
+reportAny = false
+reportExplicitAny = false
+reportUnknownMemberType = false
+reportMissingTypeStubs = false
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "mypy>=2.4.1",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
 ]

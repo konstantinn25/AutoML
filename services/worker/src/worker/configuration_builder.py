@@ -50,8 +50,14 @@ def parse_resource_limit(value, units):
 # Перевод лимита времени обучения в секунды
 def parse_time_limit(value):
     units = {
-        "секунда": 1, "секунду": 1, "секунды": 1, "секунд": 1,
-        "минута": 60, "минуту": 60, "минуты": 60, "минут": 60,
+        "секунда": 1,
+        "секунду": 1,
+        "секунды": 1,
+        "секунд": 1,
+        "минута": 60,
+        "минуту": 60,
+        "минуты": 60,
+        "минут": 60,
     }
     return parse_resource_limit(value, units)
 
@@ -83,7 +89,9 @@ def parse_num_gpus(value):
 # Сборка конфигурации обучения по разбору запроса и профилю данных
 def build_base_config(request_analysis, data_profile):
     if request_analysis["conflicts"]:
-        raise ValueError("Конфликт в запросе: " + "; ".join(request_analysis["conflicts"]))
+        raise ValueError(
+            "Конфликт в запросе: " + "; ".join(request_analysis["conflicts"])
+        )
 
     target_issue = data_profile.get("target_issue")
     if target_issue:
@@ -142,7 +150,9 @@ def build_base_config(request_analysis, data_profile):
     positive_class = data_profile.get("positive_class")
     if positive_class is not None:
         if problem_type != "binary":
-            raise ValueError("Положительный класс можно задать только для бинарной задачи.")
+            raise ValueError(
+                "Положительный класс можно задать только для бинарной задачи."
+            )
 
         if classes is None:
             raise ValueError("Для проверки положительного класса нужны классы таргета.")
@@ -192,7 +202,7 @@ def build_base_config(request_analysis, data_profile):
             raise ValueError(question)
 
         config[name] = field["value"]
-    
+
     validation_fields = (
         "validation_procedure",
         "holdout_frac",
@@ -225,7 +235,9 @@ def build_base_config(request_analysis, data_profile):
         raise ValueError("Нужно уточнить список обязательных признаков.")
     if required and required["status"] in ("explicit", "inferred"):
         names = required["value"]
-        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        if not isinstance(names, list) or not all(
+            isinstance(name, str) for name in names
+        ):
             raise ValueError("Ожидался список названий обязательных признаков.")
 
         for name in names:
@@ -234,7 +246,9 @@ def build_base_config(request_analysis, data_profile):
                     f"Целевой столбец {label!r} нельзя использовать как входной признак."
                 )
             if name not in data_profile["columns"]:
-                raise ValueError(f"Обязательный признак {name!r} отсутствует в таблице.")
+                raise ValueError(
+                    f"Обязательный признак {name!r} отсутствует в таблице."
+                )
 
         blocked = [name for name in names if name in ignored_columns]
         if blocked:
