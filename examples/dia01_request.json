@@ -1,0 +1,39 @@
+{
+  "goal": {
+    "value": "проверить качество прогноза трёх исходов повторной госпитализации на ранее не встречавшихся пациентах",
+    "status": "explicit"
+  },
+  "task_type": {
+    "value": "multiclass",
+    "status": "inferred"
+  },
+  "target": {
+    "value": "три варианта исхода повторной госпитализации",
+    "status": "explicit"
+  },
+  "metric": {
+    "value": null,
+    "status": "unknown"
+  },
+  "constraints": {
+    "training_time": {
+      "value": null,
+      "status": "unknown"
+    }
+  },
+  "requirements": {
+    "validation_population": {
+      "value": "пациенты, отсутствующие в обучающей выборке",
+      "status": "explicit"
+    },
+    "output_classes": {
+      "value": "все три варианта исхода повторной госпитализации",
+      "status": "explicit"
+    },
+    "prediction_moment": {
+      "value": null,
+      "status": "unknown"
+    }
+  },
+  "conflicts": []
+}

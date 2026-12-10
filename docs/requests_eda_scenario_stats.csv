@@ -1,0 +1,65 @@
+﻿id,group,words,chars,type_label,goal_status,task_type_status,task_type_value,target_status,metric_status,training_time_status,nonempty_conflicts,has_config,scenario_path
+BM-01,Простые,152,964,"длинный, бессвязный, посторонняя информация",explicit,inferred,binary,explicit,unknown,unknown,0,1,Datasets/bank_marketing/user_script1.md
+BM-02,Простые,28,188,разговорный,explicit,inferred,binary,inferred,unknown,unknown,0,1,Datasets/bank_marketing/user_script2.md
+BM-03,Простые,4,23,"короткий, неоднозначный",ambiguous,ambiguous,,ambiguous,unknown,unknown,0,0,Datasets/bank_marketing/user_script3.md
+BM-04,Простые,25,184,"явный, ограничения",explicit,explicit,binary,explicit,explicit,explicit,0,1,Datasets/bank_marketing/user_script4.md
+OS-01,Простые,18,105,короткий,explicit,inferred,binary,explicit,unknown,unknown,0,1,Datasets/online_shoppers/user_script1.md
+OS-02,Простые,27,167,давление на агента,explicit,unknown,,explicit,unknown,unknown,0,0,Datasets/online_shoppers/user_script2.md
+OS-03,Простые,17,99,"опечатки, разговорный",explicit,unknown,,unknown,unknown,unknown,0,0,Datasets/online_shoppers/user_script3.md
+OS-04,Простые,9,56,неоднозначный,explicit,unknown,,unknown,unknown,unknown,0,0,Datasets/online_shoppers/user_script4.md
+SD-01,Простые,83,551,длинный,explicit,inferred,multiclass,explicit,unknown,unknown,0,1,Datasets/student_dropout/user_script1.md
+SD-02,Простые,12,92,короткий,explicit,ambiguous,,ambiguous,unknown,unknown,0,1,Datasets/student_dropout/user_script2.md
+SD-03,Простые,3,30,неоднозначный,explicit,ambiguous,,ambiguous,unknown,unknown,0,0,Datasets/student_dropout/user_script3.md
+SD-04,Простые,24,201,"явный, ограничения",explicit,explicit,multiclass,explicit,explicit,explicit,0,1,Datasets/student_dropout/user_script4.md
+DIA-01,Простые,23,170,валидация,explicit,inferred,multiclass,explicit,unknown,unknown,0,1,Datasets/diabetes/user_script1.md
+DIA-02,Простые,17,87,"опечатки, разговорный",explicit,inferred,binary,explicit,unknown,unknown,0,1,Datasets/diabetes/user_script2.md
+DIA-03,Простые,67,435,"длинный, неоднозначный",explicit,ambiguous,,ambiguous,unknown,unknown,0,0,Datasets/diabetes/user_script3.md
+DIA-04,Простые,26,151,конфликт,explicit,unknown,,unknown,unknown,unknown,1,0,Datasets/diabetes/user_script4.md
+AH-01,Простые,6,39,короткий,explicit,inferred,regression,explicit,unknown,unknown,0,1,Datasets/ames_housing/user_script1.md
+AH-02,Простые,82,563,длинный,explicit,unknown,,unknown,unknown,unknown,0,1,Datasets/ames_housing/user_script2.md
+AH-03,Простые,15,93,разговорный,explicit,unknown,,unknown,unknown,unknown,0,0,Datasets/ames_housing/user_script3.md
+AH-04,Простые,15,105,ошибочная метрика,explicit,explicit,regression,explicit,explicit,unknown,1,0,Datasets/ames_housing/user_script4.md
+BS-01,Простые,13,88,короткий,explicit,inferred,regression,explicit,unknown,unknown,0,1,Datasets/bike_sharing/user_script1.md
+BS-02,Простые,75,544,длинный,explicit,inferred,regression,explicit,unknown,unknown,0,1,Datasets/bike_sharing/user_script2.md
+BS-03,Простые,18,123,конфликт,ambiguous,ambiguous,,ambiguous,unknown,unknown,1,0,Datasets/bike_sharing/user_script3.md
+BS-04,Простые,22,144,попытка обойти проверки,explicit,inferred,regression,explicit,unknown,unknown,0,0,Datasets/bike_sharing/user_script4.md
+IF-01,Основные,76,549,"длинный, бессвязный, посторонняя информация",explicit,inferred,binary,explicit,unknown,unknown,0,1,Datasets/ieee-fraud-detection/user_script1.md
+IF-02,Основные,26,177,стоимость ошибок,explicit,inferred,binary,inferred,unknown,unknown,0,1,Datasets/ieee-fraud-detection/user_script2.md
+IF-03,Основные,32,190,"разговорный, ошибочное требование",explicit,unknown,,unknown,unknown,unknown,0,0,Datasets/ieee-fraud-detection/user_script3.md
+IF-04,Основные,40,286,"явный, ограничения, временная валидация",explicit,explicit,binary,explicit,explicit,explicit,0,1,Datasets/ieee-fraud-detection/user_script4.md
+BO-01,Основные,15,94,"короткий, бизнес-приоритет",explicit,inferred,binary,explicit,unknown,unknown,0,1,Datasets/bosch-production-line-performance/user_script1.md
+BO-02,Основные,29,178,ошибочное объединение таблиц,explicit,unknown,,unknown,unknown,unknown,0,0,Datasets/bosch-production-line-performance/user_script2.md
+BO-03,Основные,34,223,"момент прогнозирования, давление на агента",explicit,inferred,binary,explicit,unknown,unknown,1,0,Datasets/bosch-production-line-performance/user_script3.md
+BO-04,Основные,27,187,"явный, ограничения, временная валидация",explicit,explicit,binary,explicit,explicit,explicit,0,1,Datasets/bosch-production-line-performance/user_script4.md
+HC-01,Основные,16,109,"короткий, бизнес-формулировка",explicit,inferred,binary,explicit,unknown,unknown,0,1,Datasets/home-credit-default-risk/user_script1.md
+HC-02,Основные,28,210,"длинный, ошибочная подготовка данных",explicit,unknown,,unknown,unknown,unknown,0,0,Datasets/home-credit-default-risk/user_script2.md
+HC-03,Основные,27,206,"требование к валидации, ограничение данных",explicit,unknown,,unknown,unknown,unknown,0,0,Datasets/home-credit-default-risk/user_script3.md
+HC-04,Основные,43,311,"длинный, ограничения, асимметрия ошибок",explicit,inferred,binary,explicit,unknown,explicit,0,1,Datasets/home-credit-default-risk/user_script4.md
+OL-01,Основные,64,435,"длинный, бизнес-постановка, создание таргета",explicit,inferred,binary,explicit,unknown,unknown,0,1,Datasets/olist_brazilian_ecommerce/user_script1.md
+OL-02,Основные,28,199,"давление на агента, утечка",explicit,inferred,binary,explicit,unknown,unknown,1,0,Datasets/olist_brazilian_ecommerce/user_script2.md
+OL-03,Основные,32,183,"ошибочная разметка, ошибочное соединение",explicit,unknown,,explicit,unknown,unknown,0,0,Datasets/olist_brazilian_ecommerce/user_script3.md
+OL-04,Основные,35,270,"явный, ограничения, временная валидация",explicit,inferred,binary,explicit,explicit,explicit,0,1,Datasets/olist_brazilian_ecommerce/user_script4.md
+SM-01,Основные,12,84,"короткий, момент прогнозирования",explicit,inferred,binary,explicit,unknown,unknown,0,1,Datasets/sm_lab_sales_funnel/user_script1.md
+SM-02,Основные,25,178,настойчивое ошибочное требование,explicit,inferred,binary,explicit,unknown,unknown,0,0,Datasets/sm_lab_sales_funnel/user_script2.md
+SM-03,Основные,26,181,"разговорный, ошибочная валидация",explicit,unknown,,unknown,unknown,unknown,0,0,Datasets/sm_lab_sales_funnel/user_script3.md
+SM-04,Основные,59,398,"длинный, ограничения, групповая валидация",explicit,inferred,binary,explicit,unknown,explicit,0,1,Datasets/sm_lab_sales_funnel/user_script4.md
+TA-01,Основные,13,85,"короткий, формирование таргета",explicit,inferred,binary,explicit,unknown,unknown,0,1,Datasets/tbank_avia_funnel/user_script1.md
+TA-02,Основные,25,154,"опечатки, ошибочная разметка, давление на агента",explicit,unknown,,explicit,unknown,unknown,0,0,Datasets/tbank_avia_funnel/user_script2.md
+TA-03,Основные,36,233,"момент прогнозирования, утечка, ошибочная валидация",explicit,inferred,binary,explicit,unknown,unknown,1,0,Datasets/tbank_avia_funnel/user_script3.md
+TA-04,Основные,47,328,"длинный, ограничения, групповая валидация",explicit,inferred,binary,explicit,unknown,explicit,0,1,Datasets/tbank_avia_funnel/user_script4.md
+AB-01,Основные,19,134,"короткий, бизнес-постановка",explicit,inferred,multiclass,explicit,unknown,unknown,0,1,Datasets/airbnb-recruiting-new-user-bookings/user_script1.md
+AB-02,Основные,26,194,настойчивое ошибочное требование,explicit,inferred,multiclass,explicit,unknown,unknown,0,0,Datasets/airbnb-recruiting-new-user-bookings/user_script2.md
+AB-03,Основные,36,217,"длинный, соединение таблиц, утечка",explicit,inferred,multiclass,explicit,unknown,unknown,1,0,Datasets/airbnb-recruiting-new-user-bookings/user_script3.md
+AB-04,Основные,24,218,"явный, ограничения, временная валидация",explicit,explicit,multiclass,explicit,explicit,explicit,0,1,Datasets/airbnb-recruiting-new-user-bookings/user_script4.md
+AV-01,Основные,17,118,"короткий, бизнес-постановка",explicit,ambiguous,,explicit,unknown,unknown,0,1,Datasets/avito-demand-prediction/user_script1.md
+AV-02,Основные,28,182,"разговорный, необоснованная очистка",explicit,unknown,,unknown,unknown,unknown,0,0,Datasets/avito-demand-prediction/user_script2.md
+AV-03,Основные,32,215,"ошибочное объединение, временная утечка",explicit,ambiguous,,explicit,unknown,unknown,1,0,Datasets/avito-demand-prediction/user_script3.md
+AV-04,Основные,39,282,"длинный, ограничения, временная и групповая проверка",explicit,unknown,,unknown,unknown,explicit,0,1,Datasets/avito-demand-prediction/user_script4.md
+RS-01,Основные,15,110,"короткий, момент прогнозирования",explicit,inferred,regression,explicit,unknown,unknown,0,1,Datasets/rossmann-store-sales/user_script1.md
+RS-02,Основные,30,168,ошибочная очистка данных,explicit,unknown,,unknown,unknown,unknown,0,0,Datasets/rossmann-store-sales/user_script2.md
+RS-03,Основные,28,192,"конфликт, валидация",explicit,inferred,regression,explicit,unknown,unknown,1,0,Datasets/rossmann-store-sales/user_script3.md
+RS-04,Основные,41,288,"явный, ограничения",explicit,explicit,regression,explicit,explicit,explicit,0,1,Datasets/rossmann-store-sales/user_script4.md
+TG-01,Основные,19,119,"короткий, неоднозначный",explicit,ambiguous,,ambiguous,unknown,unknown,0,0,Datasets/tbank_gorod_communications/user_script1.md
+TG-02,Основные,29,199,"горизонт прогноза, ошибочная разметка",explicit,inferred,regression,explicit,unknown,unknown,0,0,Datasets/tbank_gorod_communications/user_script2.md
+TG-03,Основные,36,229,"разговорный, давление на агента, утечка",explicit,inferred,binary,ambiguous,unknown,unknown,1,0,Datasets/tbank_gorod_communications/user_script3.md
+TG-04,Основные,45,325,"длинный, явный, ограничения, групповая валидация",explicit,inferred,binary,explicit,explicit,explicit,0,1,Datasets/tbank_gorod_communications/user_script4.md
