@@ -1,3 +1,5 @@
 .DS_Store
 docs/Datasets/**/*.zip
 /.venv/
+/AutogluonModels/
+__pycache__/
