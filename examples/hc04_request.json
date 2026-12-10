@@ -1,0 +1,51 @@
+{
+  "goal": {
+    "value": "прогнозировать вероятность невозврата кредита, снизить пропуски неплательщиков и получить отчёт о важности признаков",
+    "status": "explicit"
+  },
+  "task_type": {
+    "value": "binary",
+    "status": "inferred"
+  },
+  "target": {
+    "value": "TARGET",
+    "status": "explicit"
+  },
+  "metric": {
+    "value": null,
+    "status": "unknown"
+  },
+  "constraints": {
+    "training_time": {
+      "value": "не больше пяти минут",
+      "status": "explicit"
+    },
+    "cpu_limit": {
+      "value": "не более двух ядер CPU",
+      "status": "explicit"
+    },
+    "gpu_usage": {
+      "value": "без GPU",
+      "status": "explicit"
+    }
+  },
+  "requirements": {
+    "prediction_output": {
+      "value": "вероятность невозврата по TARGET",
+      "status": "explicit"
+    },
+    "feature_importance": {
+      "value": "после обучения показать таблицу важности признаков",
+      "status": "explicit"
+    },
+    "error_priority": {
+      "value": "пропуск неплательщика хуже лишней проверки добросовестного клиента",
+      "status": "explicit"
+    },
+    "interpretation": {
+      "value": "не считать важность признаков доказательством причин невозврата",
+      "status": "explicit"
+    }
+  },
+  "conflicts": []
+}
