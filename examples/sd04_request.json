@@ -1,0 +1,39 @@
+{
+  "goal": {
+    "value": "предсказывать академический статус по трём классам после завершения второго семестра и показать сравнение моделей",
+    "status": "explicit"
+  },
+  "task_type": {
+    "value": "multiclass",
+    "status": "explicit"
+  },
+  "target": {
+    "value": "Target",
+    "status": "explicit"
+  },
+  "metric": {
+    "value": "f1_macro",
+    "status": "explicit"
+  },
+  "constraints": {
+    "training_time": {
+      "value": "не более 600 секунд",
+      "status": "explicit"
+    },
+    "num_gpus": {
+      "value": "GPU не использовать",
+      "status": "explicit"
+    }
+  },
+  "requirements": {
+    "prediction_moment": {
+      "value": "после завершения второго семестра",
+      "status": "explicit"
+    },
+    "model_comparison": {
+      "value": "показать сравнение обученных моделей",
+      "status": "explicit"
+    }
+  },
+  "conflicts": []
+}

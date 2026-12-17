@@ -1,0 +1,23 @@
+.DS_Store
+docs/Datasets/**/*.zip
+
+# Секреты
+.env
+
+# Python
+__pycache__/
+/AutogluonModels/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+
+# Инструменты
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+
+# AI
+agents/

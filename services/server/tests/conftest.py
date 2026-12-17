@@ -1,0 +1,71 @@
+from collections.abc import Callable
+from typing import Any, override
+
+import pytest
+from fastapi import FastAPI
+from langchain_core.callbacks import CallbackManagerForLLMRun
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from server.main import create_app
+from server.storage.memory import InMemoryChatStore
+
+
+class ScriptedChatModel(BaseChatModel):
+    """
+    Детерминированная фейковая модель: отдаёт заготовленные ответы по очереди.
+
+    Последний ответ повторяется при исчерпании списка, поэтому сценарии
+    с несколькими ходами диалога всегда завершаются предсказуемо.
+    """
+
+    responses: list[AIMessage]
+    _index: int = 0
+
+    @override
+    def bind_tools(self, tools: Any, **kwargs: Any) -> "ScriptedChatModel":
+        """Игнорирует привязку тулов: сценарий ответов задаётся тестом"""
+        return self
+
+    @property
+    @override
+    def _llm_type(self) -> str:
+        """Идентификатор типа модели"""
+        return "scripted-chat-model"
+
+    @override
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        """Возвращает следующий заготовленный ответ"""
+        response = self.responses[min(self._index, len(self.responses) - 1)]
+
+        self._index += 1
+
+        return ChatResult(generations=[ChatGeneration(message=response)])
+
+
+@pytest.fixture()
+def make_llm() -> Callable[[list[AIMessage]], ScriptedChatModel]:
+    """Фабрика скриптованной модели с заданными ответами"""
+
+    def _make(responses: list[AIMessage]) -> ScriptedChatModel:
+        return ScriptedChatModel(responses=responses)
+
+    return _make
+
+
+@pytest.fixture()
+def make_app(
+    make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
+) -> Callable[[list[AIMessage]], FastAPI]:
+    """Фабрика приложения с подменённой моделью и чистым in-memory хранилищем"""
+
+    def _make(responses: list[AIMessage]) -> FastAPI:
+        return create_app(llm=make_llm(responses), store=InMemoryChatStore())
+
+    return _make

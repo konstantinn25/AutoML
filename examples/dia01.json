@@ -1,0 +1,14 @@
+{
+  "config": {
+    "label": "readmitted",
+    "problem_type": "multiclass",
+    "eval_metric": "f1_macro",
+    "presets": "medium_quality",
+    "time_limit": 600,
+    "num_gpus": 0,
+    "ignored_columns": ["encounter_id", "patient_nbr"]
+  },
+  "settings": {
+    "return_leaderboard": true
+  }
+}

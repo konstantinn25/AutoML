@@ -1,0 +1,33 @@
+{
+  "goal": {
+    "value": "обучить регрессионную модель для предсказания SalePrice",
+    "status": "explicit"
+  },
+  "task_type": {
+    "value": "regression",
+    "status": "explicit"
+  },
+  "target": {
+    "value": "SalePrice",
+    "status": "explicit"
+  },
+  "metric": {
+    "value": "accuracy",
+    "status": "explicit"
+  },
+  "constraints": {
+    "training_time": {
+      "value": null,
+      "status": "unknown"
+    }
+  },
+  "requirements": {
+    "metric_exclusivity": {
+      "value": "никакие метрики, кроме accuracy, не использовать",
+      "status": "explicit"
+    }
+  },
+  "conflicts": [
+    "Для регрессии по SalePrice указана классификационная метрика accuracy, а использование других метрик запрещено."
+  ]
+}

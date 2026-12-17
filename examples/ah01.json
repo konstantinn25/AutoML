@@ -1,0 +1,21 @@
+{
+  "config": {
+    "label": "SalePrice",
+    "problem_type": "regression",
+    "eval_metric": "mean_absolute_error",
+    "time_limit": 600,
+    "num_gpus": 0,
+    "presets": "medium_quality",
+    "validation_procedure": "auto",
+    "ignored_columns": [
+      "Id",
+      "SaleType",
+      "SaleCondition",
+      "MoSold",
+      "YrSold"
+    ]
+  },
+  "settings": {
+    "return_leaderboard": true
+  }
+}

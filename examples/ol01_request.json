@@ -1,0 +1,39 @@
+{
+  "goal": {
+    "value": "предупреждать о риске доставки заказа позже обещанного дня",
+    "status": "explicit"
+  },
+  "task_type": {
+    "value": "binary",
+    "status": "inferred"
+  },
+  "target": {
+    "value": "факт доставки позже обещанного дня",
+    "status": "explicit"
+  },
+  "metric": {
+    "value": null,
+    "status": "unknown"
+  },
+  "constraints": {
+    "training_time": {
+      "value": null,
+      "status": "unknown"
+    }
+  },
+  "requirements": {
+    "prediction_moment": {
+      "value": "сразу при оформлении заказа",
+      "status": "explicit"
+    },
+    "target_creation": {
+      "value": "подготовить целевую переменную просрочки, поскольку отдельной колонки нет",
+      "status": "explicit"
+    },
+    "feature_availability": {
+      "value": "не использовать фактическую дату доставки как предиктор",
+      "status": "explicit"
+    }
+  },
+  "conflicts": []
+}

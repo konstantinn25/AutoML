@@ -1,0 +1,19 @@
+{
+  "config": {
+    "label": "y",
+    "problem_type": "binary",
+    "positive_class": "yes",
+    "eval_metric": "roc_auc",
+    "time_limit": 600,
+    "num_gpus": 0,
+    "presets": "medium_quality",
+    "validation_procedure": "auto",
+    "ignored_columns": [
+      "duration", "campaign", "contact", "day", "month",
+      "previous", "pdays", "poutcome"
+    ]
+  },
+  "settings": {
+    "return_leaderboard": true
+  }
+}

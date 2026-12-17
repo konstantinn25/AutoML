@@ -1,0 +1,34 @@
+{
+  "config": {
+    "label": "Target",
+    "problem_type": "multiclass",
+    "eval_metric": "f1_macro",
+    "time_limit": 600,
+    "num_gpus": 0,
+    "presets": "medium_quality",
+    "validation_procedure": "auto",
+    "ignored_columns": [
+      "Debtor",
+      "Tuition fees up to date",
+      "Scholarship holder",
+      "Unemployment rate",
+      "Inflation rate",
+      "GDP",
+      "Curricular units 1st sem (credited)",
+      "Curricular units 1st sem (enrolled)",
+      "Curricular units 1st sem (evaluations)",
+      "Curricular units 1st sem (approved)",
+      "Curricular units 1st sem (grade)",
+      "Curricular units 1st sem (without evaluations)",
+      "Curricular units 2nd sem (credited)",
+      "Curricular units 2nd sem (enrolled)",
+      "Curricular units 2nd sem (evaluations)",
+      "Curricular units 2nd sem (approved)",
+      "Curricular units 2nd sem (grade)",
+      "Curricular units 2nd sem (without evaluations)"
+    ]
+  },
+  "settings": {
+    "return_leaderboard": true
+  }
+}

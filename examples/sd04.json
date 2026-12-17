@@ -1,0 +1,22 @@
+{
+  "config": {
+    "label": "Target",
+    "problem_type": "multiclass",
+    "eval_metric": "f1_macro",
+    "time_limit": 600,
+    "num_gpus": 0,
+    "presets": "medium_quality",
+    "validation_procedure": "auto",
+    "ignored_columns": [
+      "Debtor",
+      "Tuition fees up to date",
+      "Scholarship holder",
+      "Unemployment rate",
+      "Inflation rate",
+      "GDP"
+    ]
+  },
+  "settings": {
+    "return_leaderboard": true
+  }
+}
