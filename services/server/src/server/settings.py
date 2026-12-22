@@ -29,3 +29,14 @@ class Settings(BaseSettings):
         ge=1,
         description="Лимит шагов цикла агента за один ход диалога",
     )
+
+    agent_context_bytes: int = Field(
+        default=48000,
+        ge=8000,
+        description="Бюджет UTF-8 входа LLM, включая схемы и системный промпт",
+    )
+
+    dataset_facts_path: str | None = Field(
+        default=None,
+        description="Локальный JSON подготовленных фактов (доверенная настройка MVP)",
+    )

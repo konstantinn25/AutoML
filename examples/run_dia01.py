@@ -1,7 +1,7 @@
 import sys
 from zipfile import ZipFile
 import json
-from automl_backend import train_from_request, evaluate_model
+from worker.automl_backend import train_from_request, evaluate_model
 import pandas as pd
 from sklearn.model_selection import GroupShuffleSplit
 

@@ -4,7 +4,7 @@ from io import BytesIO
 from zipfile import ZipFile
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from automl_backend import evaluate_model, train_model
+from worker.automl_backend import evaluate_model, train_model
 
 
 # Обучение и оценка модели отклика клиента по данным до первого звонка

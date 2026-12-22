@@ -4,7 +4,7 @@ from zipfile import ZipFile
 import pandas as pd
 from sklearn.metrics import precision_score, recall_score
 from sklearn.model_selection import train_test_split
-from automl_backend import evaluate_model, train_from_request
+from worker.automl_backend import evaluate_model, train_from_request
 
 
 # Оценка риска трудностей с платежами и сравнение порогов на валидации

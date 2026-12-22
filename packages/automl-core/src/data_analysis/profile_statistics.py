@@ -8,7 +8,12 @@ import pandas as pd
 from pandas.api import types as ptypes
 
 from .analysis_utils import integer_origin, numeric
-from .dataset_profile import MissingnessPattern, MissingPair, NumericStatistics, OutlierSummary
+from .dataset_profile import (
+    MissingnessPattern,
+    MissingPair,
+    NumericStatistics,
+    OutlierSummary,
+)
 
 
 def _finite(value: float) -> float | None:
@@ -16,14 +21,19 @@ def _finite(value: float) -> float | None:
 
 
 def _outlier_summary(
-    values: np.ndarray, lower: float, upper: float, origin: int = 0,
+    values: np.ndarray,
+    lower: float,
+    upper: float,
+    origin: int = 0,
 ) -> OutlierSummary | None:
     if not math.isfinite(lower) or not math.isfinite(upper) or lower > upper:
         return None
     outside = values[(values < lower) | (values > upper)]
     return OutlierSummary(
-        lower=lower + origin, upper=upper + origin,
-        count=len(outside), share=len(outside) / len(values),
+        lower=lower + origin,
+        upper=upper + origin,
+        count=len(outside),
+        share=len(outside) / len(values),
         extreme_min=float(outside.min()) + origin if len(outside) else None,
         extreme_max=float(outside.max()) + origin if len(outside) else None,
     )
@@ -35,7 +45,9 @@ def numeric_statistics(series: pd.Series) -> NumericStatistics:
     origin = integer_origin(series)
     array = numeric(series - origin) if origin else numeric(series)
     values = array[np.isfinite(array)]
-    result = NumericStatistics(finite_count=len(values), infinite_count=int(np.isinf(array).sum()))
+    result = NumericStatistics(
+        finite_count=len(values), infinite_count=int(np.isinf(array).sum())
+    )
     if not len(values):
         return result
     # Масштабирование снижает риск переполнения при расчёте дисперсии.
@@ -54,20 +66,27 @@ def numeric_statistics(series: pd.Series) -> NumericStatistics:
         if len(values) >= 3 and std > 0:
             # Скорректированный выборочный коэффициент асимметрии.
             n = len(values)
-            result.skew = _finite(float(np.sum(((scaled - mean) / std) ** 3)) * n / ((n-1)*(n-2)))
+            result.skew = _finite(
+                float(np.sum(((scaled - mean) / std) ** 3)) * n / ((n - 1) * (n - 2))
+            )
         result.quantiles = {
             key: float(q) + origin
-            for key, q in zip(("0.01", "0.25", "0.5", "0.75", "0.99"), qs)
+            for key, q in zip(("0.01", "0.25", "0.5", "0.75", "0.99"), qs, strict=True)
             if np.isfinite(q)
         }
         q1, q3 = float(qs[1]), float(qs[3])
         iqr = q3 - q1
         if len(values) >= 30 and values.min() != values.max() and math.isfinite(iqr):
             # Даже при IQR=0 ненулевые отклонения выходят за границы.
-            result.iqr = _outlier_summary(values, q1 - 1.5*iqr, q3 + 1.5*iqr, origin)
+            result.iqr = _outlier_summary(
+                values, q1 - 1.5 * iqr, q3 + 1.5 * iqr, origin
+            )
         if len(values) >= 30 and std > 0:
             result.zscore = _outlier_summary(
-                values, (mean - 3*std)*scale, (mean + 3*std)*scale, origin,
+                values,
+                (mean - 3 * std) * scale,
+                (mean + 3 * std) * scale,
+                origin,
             )
     return result
 
@@ -87,17 +106,23 @@ def missingness_pattern(
     if (max_rows is not None and max_rows < 1) or top_limit < 1:
         raise ValueError("Лимиты анализа должны быть положительными")
     rows = len(df) if max_rows is None else min(len(df), max_rows)
-    positions = None if rows == len(df) else np.sort(
-        np.random.default_rng(42).choice(len(df), rows, replace=False, shuffle=False)
+    positions = (
+        None
+        if rows == len(df)
+        else np.sort(
+            np.random.default_rng(42).choice(
+                len(df), rows, replace=False, shuffle=False
+            )
+        )
     )
     heap: list[tuple[float, int, str, str]] = []
-    blocks = [names[i:i + 64] for i in range(0, len(names), 64)]
+    blocks = [names[i : i + 64] for i in range(0, len(names), 64)]
 
     def mask(columns: list[str], start: int, stop: int) -> np.ndarray:
         idx = slice(start, stop) if positions is None else positions[start:stop]
-        return np.column_stack([
-            df[c].iloc[idx].isna().to_numpy() for c in columns
-        ]).astype(np.float64)
+        return np.column_stack(
+            [df[c].iloc[idx].isna().to_numpy() for c in columns]
+        ).astype(np.float64)
 
     for i, first in enumerate(blocks):
         for j in range(i, len(blocks)):
@@ -132,6 +157,8 @@ def missingness_pattern(
         columns_checked=len(names),
         columns_with_missing=len(names),
         top_limit=top_limit,
-        pairs=[MissingPair(columns=(a, b), together=n, jaccard=r)
-               for r, n, a, b in sorted(heap, reverse=True)],
+        pairs=[
+            MissingPair(columns=(a, b), together=n, jaccard=r)
+            for r, n, a, b in sorted(heap, reverse=True)
+        ],
     )

@@ -96,7 +96,9 @@ class ColumnProfile(BaseModel):
     @model_validator(mode="after")
     def validate_counts(self) -> "ColumnProfile":
         if (self.n_unique == 0) != (self.max_frequency == 0):
-            raise ValueError("Уникальность и максимальная частота противоречат друг другу")
+            raise ValueError(
+                "Уникальность и максимальная частота противоречат друг другу"
+            )
         if self.value_counts is not None:
             counts = self.value_counts
             keys = {(type(x.value), x.value) for x in counts}
@@ -141,8 +143,11 @@ class DatasetProfile(BaseModel):
             n = self.n_rows - col.n_missing
             if not name.strip() or not 0 <= col.n_unique <= n:
                 raise ValueError(f"Некорректные счётчики столбца {name!r}")
-            if n and (not col.n_unique or not 1 <= col.max_frequency <= n - col.n_unique + 1
-                      or col.max_frequency * col.n_unique < n):
+            if n and (
+                not col.n_unique
+                or not 1 <= col.max_frequency <= n - col.n_unique + 1
+                or col.max_frequency * col.n_unique < n
+            ):
                 raise ValueError(f"Некорректная максимальная частота {name!r}")
             if col.value_counts is not None:
                 total = sum(v.count for v in col.value_counts)
@@ -150,12 +155,17 @@ class DatasetProfile(BaseModel):
                     raise ValueError(f"Несогласованное распределение {name!r}")
             if sum(v.count for v in col.special_values) > n:
                 raise ValueError(f"Некорректные специальные значения {name!r}")
-            if col.numeric and col.numeric.finite_count + col.numeric.infinite_count != n:
+            if (
+                col.numeric
+                and col.numeric.finite_count + col.numeric.infinite_count != n
+            ):
                 raise ValueError(f"Некорректные числовые счётчики {name!r}")
         for a, b in self.duplicate_columns:
             if a == b or a not in self.columns or b not in self.columns:
                 raise ValueError("Некорректная пара дублирующихся столбцов")
-        if self.missingness and (self.missingness.rows_checked > self.n_rows
-                                 or self.missingness.columns_checked > self.n_columns):
+        if self.missingness and (
+            self.missingness.rows_checked > self.n_rows
+            or self.missingness.columns_checked > self.n_columns
+        ):
             raise ValueError("Некорректный профиль совместных пропусков")
         return self

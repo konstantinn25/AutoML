@@ -3,7 +3,7 @@ import sys
 import argparse
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from automl_backend import train_model, evaluate_model, train_from_request
+from worker.automl_backend import train_model, evaluate_model, train_from_request
 
 
 # Чтение пути к архиву и параметров запуска для Student Dropout

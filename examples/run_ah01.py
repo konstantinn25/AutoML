@@ -2,7 +2,7 @@ import json
 import argparse
 from zipfile import ZipFile
 from sklearn.metrics import mean_absolute_error
-from automl_backend import train_model, evaluate_model
+from worker.automl_backend import train_model, evaluate_model
 import pandas as pd
 from sklearn.model_selection import train_test_split
 

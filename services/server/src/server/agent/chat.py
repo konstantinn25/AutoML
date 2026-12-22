@@ -1,3 +1,4 @@
+from automl_core.agent_config import WorkerPayload
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 from pydantic import ValidationError
 
@@ -30,8 +31,25 @@ def append_user_message(messages: list[AnyMessage], text: str) -> list[AnyMessag
         last = messages[-1]
 
         if isinstance(last, AIMessage) and last.tool_calls:
-            tool_call = last.tool_calls[0]
-            return [*messages, ToolMessage(content=text, tool_call_id=tool_call["id"])]
+            tool_call = next(
+                call for call in last.tool_calls if call["name"] in INTERRUPTING_TOOLS
+            )
+            # Поддержка старой истории, где вместе с ask_user были другие calls.
+            question = last.model_copy(
+                update={
+                    "content": "",
+                    "tool_calls": [tool_call],
+                    "additional_kwargs": {},
+                    "invalid_tool_calls": [],
+                }
+            )
+            return [
+                *messages[:-1],
+                question,
+                ToolMessage(
+                    content=text, tool_call_id=tool_call["id"], name=tool_call["name"]
+                ),
+            ]
 
     return [*messages, HumanMessage(content=text)]
 
@@ -49,7 +67,11 @@ def extract_reply(last: AnyMessage) -> tuple[str, bool]:
         and last.tool_calls
         and any(call["name"] in INTERRUPTING_TOOLS for call in last.tool_calls)
     ):
-        args = last.tool_calls[0]["args"]
+        args = next(
+            call["args"]
+            for call in last.tool_calls
+            if call["name"] in INTERRUPTING_TOOLS
+        )
         question = args.get("question")
 
         if isinstance(question, str) and question:
@@ -74,4 +96,16 @@ def extract_config(messages: list[AnyMessage]) -> AutoGluonConfig | None:
             except ValidationError:
                 return None
 
+    return None
+
+
+def extract_worker_payload(messages: list[AnyMessage]) -> WorkerPayload | None:
+    """Возвращает последний подтверждённый payload вне контекста модели."""
+    for message in reversed(messages):
+        if (
+            isinstance(message, ToolMessage)
+            and message.name == "submit_config"
+            and message.artifact is not None
+        ):
+            return WorkerPayload.model_validate(message.artifact)
     return None

@@ -1,93 +1,22 @@
+from typing import Any, cast
+
+import pandas as pd
+from autogluon.core.metrics import get_metric
+from autogluon.core.utils import infer_eval_metric, infer_problem_type
 from autogluon.tabular import TabularDataset, TabularPredictor
 from autogluon.tabular.registry import ag_model_registry
-from configuration_builder import (
+from automl_core.configuration_builder import (
     build_base_config,
     build_settings,
     validate_task_metric,
 )
-from autogluon.core.utils import infer_eval_metric, infer_problem_type
-from autogluon.core.metrics import get_metric
-
-
-# Проверка настроек внутренней валидации и подготовка аргументов для fit()
-def get_validation_params(config, tuning_data=None):
-    mode = config.get("validation_procedure", "auto")
-    folds = config.get("num_bag_folds")
-
-    if mode not in ("auto", "holdout", "bagging"):
-        raise ValueError(f"Неизвестный режим валидации: {mode!r}.")
-
-    if folds is not None:
-        if type(folds) is not int or (folds != 0 and not 2 <= folds <= 10):
-            raise ValueError(
-                "num_bag_folds должен быть равен 0 или целому числу от 2 до 10."
-            )
-
-    if mode == "holdout":
-        if folds not in (None, 0):
-            raise ValueError("Для holdout число фолдов должно быть равно 0.")
-        folds = 0
-
-    if mode == "bagging" and folds in (None, 0):
-        raise ValueError("Для bagging укажи num_bag_folds от 2 до 10.")
-
-    params = {}
-    if folds is not None:
-        params["num_bag_folds"] = folds
-
-    if folds and tuning_data is not None:
-        params["use_bag_holdout"] = True
-
-    holdout_frac = config.get("holdout_frac")
-    if holdout_frac is not None:
-        if type(holdout_frac) not in (int, float) or not 0 < holdout_frac <= 0.5:
-            raise ValueError(
-                "holdout_frac должен быть числом больше 0 и не больше 0.5."
-            )
-
-        if tuning_data is not None:
-            raise ValueError(
-                "Укажи либо holdout_frac, либо готовую выборку tuning_data."
-            )
-
-        if folds is not None and folds >= 2:
-            raise ValueError(
-                "При обычном bagging параметр holdout_frac не используется."
-            )
-
-        params["holdout_frac"] = holdout_frac
-
-    auto_stack = config.get("auto_stack", False)
-    if not isinstance(auto_stack, bool):
-        raise ValueError("auto_stack должен быть равен True или False.")
-
-    levels = config.get("num_stack_levels")
-    if levels is not None:
-        if type(levels) is not int or not 0 <= levels <= 3:
-            raise ValueError("num_stack_levels должен быть целым числом от 0 до 3.")
-
-        if levels > 0 and (folds == 0 or (folds is None and not auto_stack)):
-            raise ValueError(
-                "Для дополнительных уровней стекинга нужен bagging. "
-                "Укажи минимум два фолда или разреши auto_stack без ограничения на фолды."
-            )
-
-    params["auto_stack"] = auto_stack
-
-    if folds == 0:
-        params["num_stack_levels"] = 0
-    elif levels is not None:
-        params["num_stack_levels"] = levels
-
-    if auto_stack and folds is None:
-        if tuning_data is not None or holdout_frac is not None:
-            params["use_bag_holdout"] = True
-
-    return params
+from automl_core.validation import get_validation_params
 
 
 # Проверка дополнительных метрик для выбранного типа задачи
-def validate_extra_metrics(extra_metrics, problem_type, primary_metric):
+def validate_extra_metrics(
+    extra_metrics: object, problem_type: str | None, primary_metric: str | None
+) -> None:
     if not isinstance(extra_metrics, list):
         raise ValueError("extra_metrics должен быть списком названий метрик.")
 
@@ -97,6 +26,9 @@ def validate_extra_metrics(extra_metrics, problem_type, primary_metric):
     for name in extra_metrics:
         if not isinstance(name, str):
             raise ValueError("Название дополнительной метрики должно быть строкой.")
+
+        if problem_type is None:
+            raise ValueError(f"Тип задачи {problem_type!r} не поддерживается.")
 
         validate_task_metric(problem_type, name)
 
@@ -108,7 +40,11 @@ def validate_extra_metrics(extra_metrics, problem_type, primary_metric):
 
 
 # Обучение модели AutoGluon по готовой конфигурации
-def train_model(train_data, config, tuning_data=None):
+def train_model(
+    train_data: pd.DataFrame | str,
+    config: dict[str, Any],
+    tuning_data: pd.DataFrame | str | None = None,
+) -> TabularPredictor:
     if "time_limit" not in config:
         raise ValueError("В конфигурации отсутствует обязательный параметр time_limit.")
 
@@ -123,7 +59,7 @@ def train_model(train_data, config, tuning_data=None):
     type_for_validation = problem_type
     if type_for_validation is None and (eval_metric is not None or extra_metrics):
         if isinstance(train_data, str):
-            train_data = TabularDataset(train_data)
+            train_data = cast(pd.DataFrame, TabularDataset(train_data))
 
         label = config["label"]
         if label not in train_data.columns:
@@ -177,7 +113,13 @@ def train_model(train_data, config, tuning_data=None):
 
 
 # Загрузка модели, проверка ее признаков и подсчет метрики на тестовой выборке
-def evaluate_model(model_path, test_data, settings, *, expected_config=None):
+def evaluate_model(
+    model_path: str,
+    test_data: pd.DataFrame | str,
+    settings: dict[str, Any],
+    *,
+    expected_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     predictor = TabularPredictor.load(model_path)
 
     if expected_config is not None:
@@ -199,7 +141,7 @@ def evaluate_model(model_path, test_data, settings, *, expected_config=None):
     metric = predictor.eval_metric
 
     scores = predictor.evaluate(test_data, auxiliary_metrics=False)
-    result = {
+    result: dict[str, Any] = {
         "model": predictor.model_best,
         "metric": metric.name,
         "value": metric.convert_score_to_original(scores[metric.name]),
@@ -234,7 +176,12 @@ def evaluate_model(model_path, test_data, settings, *, expected_config=None):
 
 
 # Сборка конфигурации и запуск обучения по разобранному запросу
-def train_from_request(train_data, request_analysis, data_profile, tuning_data=None):
+def train_from_request(
+    train_data: pd.DataFrame | str,
+    request_analysis: dict[str, Any],
+    data_profile: dict[str, Any],
+    tuning_data: pd.DataFrame | str | None = None,
+) -> tuple[TabularPredictor, dict[str, Any], dict[str, bool]]:
     config = build_base_config(request_analysis, data_profile)
     settings = build_settings(request_analysis)
     predictor = train_model(train_data, config, tuning_data=tuning_data)
@@ -243,3 +190,20 @@ def train_from_request(train_data, request_analysis, data_profile, tuning_data=N
 
 class TrainingError(RuntimeError):
     """Ошибка во время обучения модели AutoGluon."""
+
+
+def train_from_agent_payload(
+    train_data: pd.DataFrame,
+    payload: object,
+    tuning_data: pd.DataFrame | str | None = None,
+) -> tuple[TabularPredictor, dict[str, Any], dict[str, Any]]:
+    """Проверяет версию train и запускает обучение по конфигурации агента."""
+    from automl_core.agent_config import WorkerPayload
+    from data_analysis.analysis_utils import check_frame, frame_fingerprint
+
+    payload = WorkerPayload.model_validate(payload)
+    check_frame(train_data)
+    if frame_fingerprint(train_data) != payload.train_fingerprint:
+        raise ValueError("Обучающая таблица отличается от профилированной")
+    predictor = train_model(train_data, payload.config, tuning_data=tuning_data)
+    return predictor, payload.config, payload.settings

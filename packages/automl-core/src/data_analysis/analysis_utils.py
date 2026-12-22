@@ -21,8 +21,11 @@ def check_frame(df: pd.DataFrame) -> None:
 
 
 def real_numeric(s: pd.Series) -> bool:
-    return (ptypes.is_numeric_dtype(s.dtype) and not ptypes.is_complex_dtype(s.dtype)
-            and not ptypes.is_bool_dtype(s.dtype))
+    return (
+        ptypes.is_numeric_dtype(s.dtype)
+        and not ptypes.is_complex_dtype(s.dtype)
+        and not ptypes.is_bool_dtype(s.dtype)
+    )
 
 
 def numeric(s: pd.Series) -> np.ndarray:
@@ -37,22 +40,33 @@ def column_digest(s: pd.Series) -> bytes:
         digest.update(str(s.cat.ordered).encode())
         digest.update(column_digest(pd.Series(s.cat.categories)))
     for start in range(0, len(s), 100_000):
-        chunk = s.iloc[start:start + 100_000]
-        if ptypes.is_object_dtype(chunk.dtype) or isinstance(chunk.dtype, pd.CategoricalDtype):
+        chunk = s.iloc[start : start + 100_000]
+        if ptypes.is_object_dtype(chunk.dtype) or isinstance(
+            chunk.dtype, pd.CategoricalDtype
+        ):
             # Pandas может хешировать 1 и "1" одинаково в object-колонке.
             # Добавляем информацию о типах, не материализуя сырые значения.
             inferred = ptypes.infer_dtype(chunk, skipna=True)
             digest.update(inferred.encode())
             if inferred.startswith("mixed") or inferred in {"decimal", "unknown-array"}:
-                tags = chunk.astype(object).map(
-                    lambda value: f"{type(value).__module__}.{type(value).__qualname__}"
-                ).where(chunk.notna(), "<NA>")
-                digest.update(pd.util.hash_pandas_object(tags, index=False)
-                              .to_numpy(dtype="<u8", copy=False).tobytes())
+                tags = (
+                    chunk.astype(object)
+                    .map(
+                        lambda value: (
+                            f"{type(value).__module__}.{type(value).__qualname__}"
+                        )
+                    )
+                    .where(chunk.notna(), "<NA>")
+                )
+                digest.update(
+                    pd.util.hash_pandas_object(tags, index=False)
+                    .to_numpy(dtype="<u8", copy=False)
+                    .tobytes()
+                )
         if ptypes.is_float_dtype(chunk.dtype) or ptypes.is_object_dtype(chunk.dtype):
             chunk = chunk.mask(chunk.eq(0), 0.0).mask(chunk.isna(), np.nan)
         hashed = pd.util.hash_pandas_object(chunk, index=False)
-        digest.update(hashed.to_numpy(dtype='<u8', copy=False).tobytes())
+        digest.update(hashed.to_numpy(dtype="<u8", copy=False).tobytes())
     return digest.digest()
 
 
@@ -60,15 +74,19 @@ def frame_fingerprint(df: pd.DataFrame, digests: dict[str, bytes] | None = None)
     """Порядок строк и столбцов важен, индекс не является признаком."""
     digest = sha256()
     for name in df.columns:
-        digest.update(repr((name, str(df[name].dtype))).encode('utf-8'))
+        digest.update(repr((name, str(df[name].dtype))).encode("utf-8"))
         digest.update(digests[name] if digests is not None else column_digest(df[name]))
     return digest.hexdigest()
 
 
 def check_profile_frame(profile: "DatasetProfile", df: pd.DataFrame) -> None:
     check_frame(df)
-    if (profile.n_rows != len(df) or list(profile.columns) != list(df.columns)
-            or profile.fingerprint is None or profile.fingerprint != frame_fingerprint(df)):
+    if (
+        profile.n_rows != len(df)
+        or list(profile.columns) != list(df.columns)
+        or profile.fingerprint is None
+        or profile.fingerprint != frame_fingerprint(df)
+    ):
         raise ValueError("Таблица не соответствует профилю по версии или содержимому")
 
 
@@ -112,7 +130,9 @@ def count_duplicate_rows(df: pd.DataFrame, cardinalities: dict[str, int]) -> int
         repeated = np.bincount(codes)[codes] > 1
         if not repeated.any():
             return 0
-        positions = (np.flatnonzero(repeated) if positions is None
-                     else positions[repeated])
+        positions = (
+            np.flatnonzero(repeated) if positions is None else positions[repeated]
+        )
         groups = codes[repeated]
+    assert groups is not None
     return len(groups) - len(np.unique(groups))

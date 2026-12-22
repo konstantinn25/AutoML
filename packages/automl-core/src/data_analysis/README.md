@@ -4,7 +4,7 @@
 
 ## Интеграция
 
-Перенести пакет `data_analysis` в импортируемый каталог сервиса в UV Workspace. Внутренние импорты относительные. Пакет не зависит от LangGraph, Celery и PostgreSQL. Хранение результатов и управление состоянием выполняются сервисом.
+Пакет расположен в `packages/automl-core/src/data_analysis` и доступен обоим сервисам через UV Workspace. Внутренние импорты относительные. Пакет не зависит от LangGraph, Celery и PostgreSQL. Хранение результатов и управление состоянием выполняются сервисом.
 
 | Модуль | Функции |
 | --- | --- |
@@ -21,12 +21,14 @@
 from data_analysis.dataset_analysis import profile_dataset, prepare_class_balance
 from data_analysis.data_quality import detect_problematic_features, check_leakage
 from data_analysis.dataset_tools import (
-    profile_for_agent, class_balance_for_agent, build_configuration_profile,
+    profile_for_agent,
+    class_balance_for_agent,
+    build_configuration_profile,
 )
 
 # После загрузки: схема и кандидаты в роли столбцов.
 structure = profile_dataset(df, scope="structure")
-schema = profile_for_agent(structure)
+local_schema = profile_for_agent(structure)  # Только локальное представление.
 
 # После согласования таргета и выделения независимой тестовой выборки.
 # train_df содержит только обучающие данные.
@@ -35,14 +37,18 @@ quality = detect_problematic_features(train, target="target")
 balance = prepare_class_balance(train, train_df, "target")
 leaks = check_leakage(train_df, "target", problem_type="binary")
 
-# Представление для агента. Разрешённые метки задаются сервисом.
-agent_profile = profile_for_agent(train)
+# Полное локальное представление и безопасное представление баланса.
+local_profile = profile_for_agent(train)
 agent_balance = class_balance_for_agent(balance, approved_labels=[0, 1])
 
 # После согласования исключаемых признаков и положительного класса.
 config_profile = build_configuration_profile(
-    train, label="target", problem_type="binary", balance=balance,
-    positive_class=1, issues=leaks,
+    train,
+    label="target",
+    problem_type="binary",
+    balance=balance,
+    positive_class=1,
+    issues=leaks,
 )
 # config_profile передаётся в существующий build_base_config.
 ```
@@ -51,7 +57,7 @@ config_profile = build_configuration_profile(
 
 Профилирование и подготовку полного баланса выполнять вне цикла инструментов LangGraph; результаты сохранять для повторного использования. `get_missingness_pattern(profile, for_agent=True)`, `get_column_statistics` и `detect_outliers` читают сохранённый профиль train. `get_correlations` и `check_leakage` требуют обучающую таблицу; вычисления следует выполнять вне цикла или по отдельному запросу с сохранением результата. Независимая тестовая выборка не используется при настройке модели. При изменении данных профиль пересчитывается.
 
-В LLM передавать `profile_for_agent` и `class_balance_for_agent`, а не полный `model_dump()` или исходные строки. Имена столбцов и разрешённые метки проверяются сервисом. Параметр `include_values=True` предназначен для доверенного локального кода.
+`profile_for_agent` сохраняется как полный локальный адаптер; напрямую в LLM его не передавать. Сервер использует `automl_core.facts.dataset_summary` и ограниченные страницы из `automl_core.tool_results`. Не передавать полный `model_dump()` или исходные строки. Имена столбцов и разрешённые метки проверяются сервисом. Параметр `include_values=True` предназначен для доверенного локального кода.
 
 ## Большие архивы
 
