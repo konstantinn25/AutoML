@@ -72,6 +72,9 @@ class DatasetFacts(BaseModel):
     model_config = ConfigDict(extra="forbid")
     dataset_id: str = Field(min_length=1, max_length=128)
     structure: DatasetProfile
+    has_tuning_data: bool = Field(
+        False, description="Подготовлена отдельная выборка для валидации"
+    )
     train: DatasetProfile | None = None
     target: str | None = None
     problem_type: TaskType | None = None
@@ -136,6 +139,7 @@ def prepare_facts(
     *,
     target: str,
     problem_type: TaskType,
+    has_tuning_data: bool = False,
     approved_labels: list[ScalarValue] | None = None,
     feature_availability: dict[str, bool | None] | None = None,
     correlation_top_n: int = 100,
@@ -172,6 +176,7 @@ def prepare_facts(
         except ValueError:
             balance = prepare_class_balance(train, train_df, target)
     return DatasetFacts(
+        has_tuning_data=has_tuning_data,
         dataset_id=dataset_id,
         structure=structure,
         train=train,

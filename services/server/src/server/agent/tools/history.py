@@ -45,6 +45,7 @@ def history_tools(messages: Sequence[AnyMessage]) -> list[BaseTool]:
     def previous_config(
         section: str = "parameters", offset: int = 0, limit: int = 10
     ) -> str:
+        records: list[str] | list[dict[str, object]]
         payload = extract_worker_payload(list(messages))
         if payload is None:
             return '{"available":false}'
