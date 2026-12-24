@@ -40,5 +40,5 @@ flowchart TB
     tools --> storage_if
     storage_if --> storage
 
-    storage_if ~~~ database
+    storage_if --> database
 ```

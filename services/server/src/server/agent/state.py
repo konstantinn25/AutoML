@@ -1,3 +1,5 @@
+"""Состояние графа"""
+
 from typing import Annotated, TypedDict
 
 from langchain_core.messages import AnyMessage

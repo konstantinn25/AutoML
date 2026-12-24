@@ -9,17 +9,14 @@ from server.agent.agent_node import make_agent_node
 from server.agent.router import route_after_agent
 from server.agent.state import AgentState
 from server.agent.tool_node import make_tool_node
-from server.agent.tools import TOOLS
 
 
 def build_graph(
     llm: BaseChatModel,
     max_iterations: int,
-    tools: Sequence[BaseTool] = (),
+    tools: Sequence[BaseTool],
 ) -> CompiledStateGraph[AgentState, None, AgentState, AgentState]:
-    """Собирает и компилирует граф агента"""
-
-    tools = tools or TOOLS
+    """Собирает и компилирует граф агента с фиксированным набором тулов."""
 
     builder: StateGraph[AgentState, None, AgentState, AgentState] = StateGraph(
         AgentState

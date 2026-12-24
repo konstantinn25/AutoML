@@ -1,26 +1,16 @@
-import json
 import sys
 from zipfile import ZipFile
 import pandas as pd
 from sklearn.metrics import precision_score, recall_score
 from sklearn.model_selection import train_test_split
-from automl_backend import evaluate_model, train_from_request
+from worker.automl_backend import evaluate_model, train_model
+from automl_core.configuration_builder import build_base_config, build_settings
+from automl_core.training_request import TrainingRequest
+from data_analysis.dataset_tools import ConfigurationProfile
 
 
 # Оценка риска трудностей с платежами и сравнение порогов на валидации
 def main(archive_path):
-    with open("examples/hc04_request.json", encoding="utf-8") as file:
-        analysis = json.load(file)
-
-    # Условие учебного прогона после уточнения смысла TARGET
-    analysis["goal"]["value"] = "Оценить вероятность трудностей с платежами."
-    requirements = analysis["requirements"]
-    requirements["prediction_output"]["value"] = "Вероятность TARGET=1."
-    requirements["error_priority"]["value"] = (
-        "Пропустить заявку с трудностями при погашении хуже, "
-        "чем назначить лишнюю проверку."
-    )
-
     label = "TARGET"
     features = [
         "NAME_CONTRACT_TYPE",
@@ -48,17 +38,26 @@ def main(archive_path):
         development, test_size=0.125, random_state=42, stratify=development[label]
     )
 
-    profile = {
-        "columns": train.columns.tolist(),
-        "columns_to_exclude": ["SK_ID_CURR"],
-        "target_classes": sorted(train[label].unique().tolist()),
-        "positive_class": 1,
-    }
+    profile = ConfigurationProfile(
+        columns=train.columns.tolist(),
+        columns_to_exclude=["SK_ID_CURR"],
+        target_classes=sorted(train[label].unique().tolist()),
+        positive_class=1,
+    )
+
+    request = TrainingRequest(
+        task_type="binary",
+        target=label,
+        time_limit=300,
+        num_cpus=2,
+        num_gpus=0,
+        return_feature_importance=True,
+    )
 
     print("Строк для обучения, валидации и теста:", len(train), len(val), len(test))
-    predictor, config, settings = train_from_request(
-        train, analysis, profile, tuning_data=val
-    )
+    config = build_base_config(request, profile)
+    settings = build_settings(request)
+    predictor = train_model(train, config, tuning_data=val)
     print("Модель сохранена в:", predictor.path)
     print("Конфигурация:", config)
     assert predictor.positive_class == 1

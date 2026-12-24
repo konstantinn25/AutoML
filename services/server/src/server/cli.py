@@ -1,6 +1,16 @@
-from server.agent.chat import append_user_message, extract_config, extract_reply
+from pathlib import Path
+
+from automl_core.facts import DatasetFacts
+
+from server.agent.chat import (
+    append_user_message,
+    extract_reply,
+    extract_worker_payload,
+)
 from server.agent.graph import build_graph
 from server.agent.llm import create_llm
+from server.agent.state import AgentState
+from server.agent.tools.dataset import dataset_tools
 from server.settings import Settings
 from server.storage.memory import InMemoryChatStore
 
@@ -9,17 +19,28 @@ _EXIT_COMMANDS = frozenset({"exit", "quit", "выход"})
 
 
 def run_chat() -> None:
-    """Запускает интерактивный диалог с агентом в терминале"""
+    """Запускает интерактивный диалог с агентом в терминале."""
     settings = Settings()
+
+    if not settings.dataset_facts_path:
+        raise SystemExit(
+            "Не задан AUTOML_DATASET_FACTS_PATH: агенту нужен подготовленный датасет."
+        )
+
+    facts = DatasetFacts.model_validate_json(
+        Path(settings.dataset_facts_path).read_text(encoding="utf-8")
+    )
 
     graph = build_graph(
         llm=create_llm(settings),
         max_iterations=settings.agent_max_iterations,
+        tools=dataset_tools(facts),
     )
 
     store = InMemoryChatStore()
 
-    print("CLI агента AutoML. Пустая строка или 'exit' - выход.\n")
+    print(f"CLI агента AutoML. Датасет: {facts.dataset_id}.")
+    print("Пустая строка или 'exit' - выход.\n")
 
     while True:
         try:
@@ -32,12 +53,13 @@ def run_chat() -> None:
 
         messages = append_user_message(store.load_history(_SESSION_ID), text)
 
-        state = graph.invoke({"messages": messages, "iterations": 0})
+        initial: AgentState = {"messages": messages, "iterations": 0}
+        state = graph.invoke(initial)
 
         store.save(_SESSION_ID, state["messages"])
 
         new_messages = state["messages"][len(messages) :]
-        config = extract_config(new_messages)
+        config = extract_worker_payload(new_messages)
 
         reply, awaiting_user = extract_reply(state["messages"][-1])
 

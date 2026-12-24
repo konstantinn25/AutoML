@@ -1,9 +1,10 @@
 import sys
 from zipfile import ZipFile
-import json
-from automl_backend import train_from_request, evaluate_model
+from worker.automl_backend import evaluate_model, train_model
+from automl_core.configuration_builder import build_base_config, build_settings
+from automl_core.training_request import TrainingRequest
+from data_analysis.dataset_tools import ConfigurationProfile
 import pandas as pd
-
 
 FEATURES = [
     "customer_state",
@@ -16,10 +17,7 @@ FEATURES = [
 
 # Чтение выбранных столбцов CSV из архива Olist
 def read_table(archive, filename, columns, date_columns=None):
-    name = next(
-        name for name in archive.namelist()
-        if name.split("/")[-1] == filename
-    )
+    name = next(name for name in archive.namelist() if name.split("/")[-1] == filename)
     with archive.open(name) as file:
         return pd.read_csv(file, usecols=columns, parse_dates=date_columns)
 
@@ -69,7 +67,9 @@ def prepare_orders(archive_path):
         items_price_total=("price", "sum"),
     )
 
-    result = orders.merge(customers, on="customer_id", how="left", validate="many_to_one")
+    result = orders.merge(
+        customers, on="customer_id", how="left", validate="many_to_one"
+    )
     result = result.merge(item_totals, on="order_id", how="left", validate="one_to_one")
 
     assert result["order_id"].is_unique
@@ -100,10 +100,11 @@ def split_orders(data):
     val = data.loc[val_period & (delivered < test_start)].copy()
     test = data.loc[purchased >= test_start].copy()
 
-    print("К началу валидации ещё не доставлены:",
-          train_period.sum() - len(train))
-    print("К началу теста ещё не доставлены из периода валидации:",
-          val_period.sum() - len(val))
+    print("К началу валидации ещё не доставлены:", train_period.sum() - len(train))
+    print(
+        "К началу теста ещё не доставлены из периода валидации:",
+        val_period.sum() - len(val),
+    )
 
     assert train["order_delivered_customer_date"].max() < val_start
     assert val["order_delivered_customer_date"].max() < test_start
@@ -126,16 +127,17 @@ if __name__ == "__main__":
 
     for name, sample in [("Обучение", train), ("Валидация", val), ("Тест", test)]:
         assert set(sample["late_delivery"]) == {0, 1}
-        print(f"{name}: {len(sample)} заказов, "
-              f"доля просрочек {sample['late_delivery'].mean():.2%}")
+        print(
+            f"{name}: {len(sample)} заказов, "
+            f"доля просрочек {sample['late_delivery'].mean():.2%}"
+        )
 
     known_customers = set(train["customer_unique_id"]) | set(val["customer_unique_id"])
     test_customers = set(test["customer_unique_id"])
-    print("Покупателей из теста с заказами в обучении или валидации:",
-          len(known_customers & test_customers))
-
-    with open("examples/ol01_request.json", encoding="utf-8") as file:
-        analysis = json.load(file)
+    print(
+        "Покупателей из теста с заказами в обучении или валидации:",
+        len(known_customers & test_customers),
+    )
 
     label = "late_delivery"
     model_columns = FEATURES + [label]
@@ -143,21 +145,19 @@ if __name__ == "__main__":
     val_data = val[model_columns]
     test_data = test[model_columns]
 
-    profile = {
-        "columns": train_data.columns.tolist(),
-        "target_mapping": {
-            "факт доставки позже обещанного дня": label
-        },
-        "target_classes": sorted(train_data[label].unique().tolist()),
-        "positive_class": 1,
-    }
-
-    predictor, config, settings = train_from_request(
-        train_data,
-        analysis,
-        profile,
-        tuning_data=val_data,
+    request = TrainingRequest(
+        task_type="binary",
+        target=label,
     )
+    config_profile = ConfigurationProfile(
+        columns=train_data.columns.tolist(),
+        target_classes=sorted(train_data[label].unique().tolist()),
+        positive_class=1,
+    )
+
+    config = build_base_config(request, config_profile)
+    settings = build_settings(request)
+    predictor = train_model(train_data, config, tuning_data=val_data)
 
     used_features = predictor.features()
     assert set(used_features).issubset(FEATURES), used_features
