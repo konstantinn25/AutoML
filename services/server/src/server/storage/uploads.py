@@ -99,29 +99,43 @@ def save_upload(
 ) -> tuple[str, ProfileJob | None]:
     """Проверяет временный файл до открытия транзакции и публикует его по ключу БД."""
     name = upload_name(filename)
+
     root = root.resolve()
     root.mkdir(parents=True, exist_ok=True)
+
     with TemporaryDirectory(dir=root) as directory:
         staged = Path(directory) / ("source" + Path(name).suffix.lower())
+
         with staged.open("wb") as target:
             shutil.copyfileobj(stream, target, length=1024 * 1024)
+
         sep = check_source(staged, member)
+
         if require_selection and sep is None:
             raise InvalidUpload("Укажите в поле member имя одного CSV внутри ZIP")
+
         size = staged.stat().st_size
+
         with factory.begin() as db:
-            row = datasets.register_dataset(db, owner, name, size)
+            row = datasets.register_dataset(
+                db, owner, name, size, sep=sep, member=member
+            )
+
             dataset_id = row.id
             job = (
                 ProfileJob(user_id=owner, dataset_id=dataset_id, sep=sep, member=member)
                 if sep is not None
                 else None
             )
+
             dest = (root / row.source_path).resolve()
             if not dest.is_relative_to(root):
                 raise OSError("Некорректный каталог датасета")
+
             dest.parent.mkdir(parents=True, exist_ok=False)
-            staged.rename(dest)
+
+            _ = staged.rename(dest)
+
     return dataset_id, job
 
 

@@ -34,8 +34,8 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from server.api.database import StorageSettings
 from server.main import create_app
+from server.settings import Settings
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from worker.prepare_split import run_split_job
@@ -132,7 +132,9 @@ def _profile(db: Session, user: int, key: str) -> None:
     datasets.start_profile(db, user, key)
     structure = profile_dataset(_source(), scope="structure", dataset_version=key)
     datasets.publish_structure(
-        db, user, DatasetFacts(dataset_id=key, structure=structure)
+        db,
+        user,
+        DatasetFacts(dataset_id=key, structure=structure, has_tuning_data=False),
     )
 
 
@@ -228,8 +230,8 @@ def _auth(uid: int, *, seconds: int = 90) -> dict[str, str]:
 def _client(engine: Engine, llm: ScriptedChatModel | None = None) -> TestClient:
     return TestClient(
         create_app(
+            Settings(jwt_secret=SecretStr(SECRET)),
             engine=engine,
-            storage_settings=StorageSettings(jwt_secret=SecretStr(SECRET)),
             llm=llm,
         )
     )
@@ -314,24 +316,31 @@ def test_scoped_history(
             _auth(999),
             {"Authorization": "Bearer broken"},
         ):
-            assert client.delete("/history", headers=headers).status_code == 401
+            assert client.delete("/api/v1/history", headers=headers).status_code == 401
         auth = _auth(uid)
-        assert client.delete("/history?user_id=2", headers=auth).status_code == 422
-        assert client.get("/history?limit=0", headers=auth).status_code == 422
-        assert client.get("/history?user_id=2", headers=auth).status_code == 422
         assert (
-            client.get("/history?date_from=2026-01-01", headers=auth).status_code == 422
+            client.delete("/api/v1/history?user_id=2", headers=auth).status_code == 422
         )
-        assert client.get("/datasets/file1", headers=_auth(other)).status_code == 404
+        assert client.get("/api/v1/history?limit=0", headers=auth).status_code == 422
+        assert client.get("/api/v1/history?user_id=2", headers=auth).status_code == 422
         assert (
-            client.get("/datasets/file1", headers=auth).json()["profile_status"]
+            client.get("/api/v1/history?date_from=2026-01-01", headers=auth).status_code
+            == 422
+        )
+        assert (
+            client.get("/api/v1/datasets/file1", headers=_auth(other)).status_code
+            == 404
+        )
+        assert (
+            client.get("/api/v1/datasets/file1", headers=auth).json()["profile_status"]
             == "ready"
         )
         assert (
-            client.get("/datasets/file1/profile", headers=auth).json()["train"] is None
+            client.get("/api/v1/datasets/file1/profile", headers=auth).json()["train"]
+            is None
         )
         page = client.get(
-            "/history",
+            "/api/v1/history",
             params={
                 "model_id": models[0],
                 "limit": 1,
@@ -343,21 +352,25 @@ def test_scoped_history(
         assert page["total"] == 2 and page["items"][0]["id"] == record.id
         assert (
             client.get(
-                "/history",
+                "/api/v1/history",
                 params={"date_to": record.created_at.isoformat()},
                 headers=auth,
             ).json()["total"]
             == 0
         )
         assert (
-            client.get("/history", params={"model_id": models[1]}, headers=auth).json()[
-                "total"
-            ]
+            client.get(
+                "/api/v1/history", params={"model_id": models[1]}, headers=auth
+            ).json()["total"]
             == 0
         )
-        assert client.delete("/history", headers=auth).json() == {"deleted_count": 2}
-        assert client.delete("/history", headers=auth).json() == {"deleted_count": 0}
-        assert client.get("/history", headers=_auth(other)).json()["total"] == 1
+        assert client.delete("/api/v1/history", headers=auth).json() == {
+            "deleted_count": 2
+        }
+        assert client.delete("/api/v1/history", headers=auth).json() == {
+            "deleted_count": 0
+        }
+        assert client.get("/api/v1/history", headers=_auth(other)).json()["total"] == 1
     with factory() as db:
         assert history.list_history(db, uid, HistoryQuery()).total == 0
         assert training.get_model(db, uid, models[0]).id == models[0]
@@ -408,12 +421,6 @@ def test_chat_survives_restart(
     """Два экземпляра FastAPI видят общую историю и восстанавливают вызов инструмента."""
     user = _user(factory, "u")
     split = _prepare(factory, tmp_path, user, "data")
-    params = {
-        "session_id": "trial",
-        "message": "Нужно обучить модель",
-        "dataset_id": "data",
-        "split_id": split,
-    }
     ask = AIMessage(
         content="",
         tool_calls=[
@@ -431,32 +438,47 @@ def test_chat_survives_restart(
         ],
     )
     with _client(engine, ScriptedChatModel(responses=[ask])) as client:
-        assert client.post("/api/v1/chat", json=params).status_code == 401
-        result = client.post("/api/v1/chat", json=params, headers=_auth(user))
+        assert (
+            client.post(
+                "/api/v1/chat", json={"session_id": "trial", "message": "x"}
+            ).status_code
+            == 401
+        )
+        session = client.post(
+            "/api/v1/datasets/data/dialogs",
+            params={"split_id": split},
+            headers=_auth(user),
+        ).json()
+        sid = session["session_id"]
+        result = client.post(
+            "/api/v1/chat",
+            json={"session_id": sid, "message": "Нужно обучить модель"},
+            headers=_auth(user),
+        )
         assert result.status_code == 200 and result.json()["awaiting_user"]
     llm = ScriptedChatModel(responses=[submit, AIMessage(content="Готово")])
     with _client(engine, llm) as client:
         data = client.post(
             "/api/v1/chat",
-            json={"session_id": "trial", "dataset_id": "data", "message": "Да"},
+            json={"dialog_id": sid, "message": "Да"},
             headers=_auth(user),
         ).json()
         assert data["config"]["dataset_id"] == "data"
         cfg = data["configuration_id"]
         assert (
             client.post(
-                f"/configurations/{cfg}/confirm", headers=_auth(user)
+                f"/api/v1/configurations/{cfg}/confirm", headers=_auth(user)
             ).status_code
             == 204
         )
         assert (
             client.post(
-                f"/configurations/{cfg}/confirm", headers=_auth(user)
+                f"/api/v1/configurations/{cfg}/confirm", headers=_auth(user)
             ).status_code
             == 409
         )
     with factory.begin() as db:
-        chat = chats.open_chat(db, user, "trial")
+        chat = chats.open_chat(db, user, sid)
         restored = chats.load_messages(db, user, chat.id)
         assert any(m.get("tool_call_id") == "q1" for m in restored)
         assert any(
@@ -864,16 +886,16 @@ def test_upload_dataset(
     with ZipFile(buf, "w") as archive:
         archive.writestr("a.csv", raw)
         archive.writestr("folder/b.csv", b"a,b\n1,2\n")
-    settings = StorageSettings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
-    with TestClient(create_app(engine=engine, storage_settings=settings)) as client:
+    settings = Settings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
+    with TestClient(create_app(settings, engine=engine)) as client:
         for name, content in [("data.CSV", raw), ("batch.zip", buf.getvalue())]:
             response = client.post(
-                "/datasets", files={"file": (name, content)}, headers=auth
+                "/api/v1/datasets", files={"file": (name, content)}, headers=auth
             )
             assert response.status_code == 201
             key = response.json()["dataset_id"]
             assert response.json() == {"dataset_id": key, "profile_status": "pending"}
-            url = f"/datasets/{key}"
+            url = f"/api/v1/datasets/{key}"
             meta = client.get(url, headers=auth)
             assert meta.status_code == 200
             assert meta.json()["id"] == key
@@ -896,11 +918,11 @@ def test_upload_rejected(
     buf = BytesIO()
     with ZipFile(buf, "w") as archive:
         archive.writestr("readme.txt", "no tables")
-    settings = StorageSettings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
-    with TestClient(create_app(engine=engine, storage_settings=settings)) as client:
+    settings = Settings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
+    with TestClient(create_app(settings, engine=engine)) as client:
         files = {"file": ("sample.csv", b"x,y\n1,2")}
-        assert client.post("/datasets", files=files).status_code == 401
-        assert client.post("/datasets", headers=auth).status_code == 422
+        assert client.post("/api/v1/datasets", files=files).status_code == 401
+        assert client.post("/api/v1/datasets", headers=auth).status_code == 422
         for name, content in [
             ("empty.csv", b""),
             ("bad.csv", b"x,x\n1,2"),
@@ -909,13 +931,13 @@ def test_upload_rejected(
             ("empty.zip", buf.getvalue()),
         ]:
             response = client.post(
-                "/datasets", files={"file": (name, content)}, headers=auth
+                "/api/v1/datasets", files={"file": (name, content)}, headers=auth
             )
             assert response.status_code == 400
         assert not list(tmp_path.iterdir())
         # Не удастся создать каталог для публикации. Вставка должна откатиться.
         (tmp_path / "datasets").write_text("occupied", encoding="utf-8")
-        failed = client.post("/datasets", files=files, headers=auth)
+        failed = client.post("/api/v1/datasets", files=files, headers=auth)
         assert failed.status_code == 503
         assert (tmp_path / "datasets").read_text(encoding="utf-8") == "occupied"
     with factory() as db:
@@ -930,7 +952,7 @@ def test_profile_after_upload(
     owner = _user(factory, "owner")
     auth = _auth(owner)
     other = _auth(_user(factory, "second"))
-    settings = StorageSettings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
+    settings = Settings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
     delivered: list[ProfileJob] = []
 
     def process(job: ProfileJob) -> None:
@@ -943,10 +965,10 @@ def test_profile_after_upload(
         with ZipFile(buf, "w") as archive:
             archive.writestr("folder/only.csv", raw)
         raw = buf.getvalue()
-    app = create_app(engine=engine, storage_settings=settings, enqueue_profile=process)
+    app = create_app(settings, engine=engine, enqueue_profile=process)
     with TestClient(app) as client:
         upload = client.post(
-            "/datasets",
+            "/api/v1/datasets",
             files={"file": (f"sample.{extension}", raw)},
             headers=auth,
         )
@@ -954,7 +976,7 @@ def test_profile_after_upload(
         key = upload.json()["dataset_id"]
         assert upload.json()["profile_status"] == "pending"
         assert delivered == [ProfileJob(user_id=owner, dataset_id=key, sep=";")]
-        url = f"/datasets/{key}"
+        url = f"/api/v1/datasets/{key}"
         assert client.get(url, headers=auth).json()["profile_status"] == "ready"
         assert client.get(f"{url}/profile", headers=other).status_code == 404
 
@@ -981,10 +1003,8 @@ def test_profile_zip(
     other = _user(factory, "second")
     auth = _auth(owner)
     pending: list[ProfileJob] = []
-    settings = StorageSettings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
-    app = create_app(
-        engine=engine, storage_settings=settings, enqueue_profile=pending.append
-    )
+    settings = Settings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
+    app = create_app(settings, engine=engine, enqueue_profile=pending.append)
     buf = BytesIO()
     with ZipFile(buf, "w") as archive:
         archive.writestr("first.csv", b"a,b\n1,2")
@@ -993,18 +1013,21 @@ def test_profile_zip(
     with TestClient(app) as client:
         for member in ("", "absent.csv"):
             response = client.post(
-                "/datasets", files=files, data={"member": member}, headers=auth
+                "/api/v1/datasets", files=files, data={"member": member}, headers=auth
             )
             assert response.status_code == 400
         assert not pending and not list(tmp_path.iterdir())
         response = client.post(
-            "/datasets", files=files, data={"member": "folder/train.csv"}, headers=auth
+            "/api/v1/datasets",
+            files=files,
+            data={"member": "folder/train.csv"},
+            headers=auth,
         )
         assert response.status_code == 201
         key = response.json()["dataset_id"]
         job = pending.pop()
         assert job.member == "folder/train.csv" and job.sep == "\t"
-        url = f"/datasets/{key}/profile"
+        url = f"/api/v1/datasets/{key}/profile"
         assert client.get(url, headers=auth).status_code == 409
         wrong_owner = job.model_copy(update={"user_id": other})
         with pytest.raises(NotFound):
@@ -1029,7 +1052,7 @@ def test_profile_failure(
     """Сбой после ответа 201 не оставляет ложного готового снимка."""
     owner = _user(factory, "owner")
     auth = _auth(owner)
-    settings = StorageSettings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
+    settings = Settings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
     jobs: list[ProfileJob] = []
 
     def process(job: ProfileJob) -> None:
@@ -1042,14 +1065,14 @@ def test_profile_failure(
             (tmp_path / key).unlink()
         run_profile_job(factory, tmp_path, job)
 
-    app = create_app(engine=engine, storage_settings=settings, enqueue_profile=process)
+    app = create_app(settings, engine=engine, enqueue_profile=process)
     raw = b"x,y\n1,2\n3,4,5\n" if failure == "csv" else b"x,y\n1,2\n"
     with TestClient(app) as client:
         response = client.post(
-            "/datasets", files={"file": ("file.csv", raw)}, headers=auth
+            "/api/v1/datasets", files={"file": ("file.csv", raw)}, headers=auth
         )
         assert response.status_code == 201
-        url = "/datasets/" + response.json()["dataset_id"]
+        url = "/api/v1/datasets/" + response.json()["dataset_id"]
         meta = client.get(url, headers=auth).json()
         assert meta["profile_status"] == "failed"
         assert meta["error_message"] and "private message" not in meta["error_message"]

@@ -3027,6 +3027,7 @@ dependencies = [
     { name = "python-multipart" },
     { name = "typeguard" },
     { name = "uvicorn" },
+    { name = "worker" },
 ]
 
 [package.metadata]
@@ -3041,10 +3042,12 @@ requires-dist = [
     { name = "loguru", specifier = ">=0.8.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
+    { name = "pyjwt", specifier = ">=2.8.0" },
     { name = "pyjwt", specifier = ">=2.10,<3" },
     { name = "python-multipart", specifier = ">=0.0.37" },
     { name = "typeguard", specifier = ">=4.7.0" },
     { name = "uvicorn", specifier = ">=0.56.0" },
+    { name = "worker", editable = "services/worker" },
 ]
 
 [[package]]
