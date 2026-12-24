@@ -1,10 +1,11 @@
 """Фабрика сервера; реальная LLM создаётся при запуске приложения."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from automl_core.facts import DatasetFacts
+from automl_db.schemas import ProfileJob
 from fastapi import FastAPI
 from langchain_core.language_models.chat_models import BaseChatModel
 from langgraph.graph.state import CompiledStateGraph
@@ -30,6 +31,7 @@ def create_app(
     *,
     storage_settings: StorageSettings | None = None,
     engine: Engine | None = None,
+    enqueue_profile: Callable[[ProfileJob], None] | None = None,
 ) -> FastAPI:
     """Создаёт API с изолированным хранилищем фактов и истории."""
     settings = settings or Settings()
@@ -76,6 +78,7 @@ def create_app(
 
     app = FastAPI(title="AutoML Server", lifespan=lifespan)
     database = mount_database(app, storage_settings, engine)
+    database.enqueue_profile = enqueue_profile
     if db_mode:
         app.state.db_chat_settings = settings
         app.state.db_chat_llm = llm

@@ -3,8 +3,10 @@
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
+from zipfile import ZipFile
 
 import jwt
 import pandas as pd
@@ -16,15 +18,17 @@ from automl_core.agent_config import TrainingRequest
 from automl_core.facts import DatasetFacts
 from automl_db import chats, configurations, datasets, history, training
 from automl_db.errors import Conflict, NotFound
-from automl_db.models import Base, DatasetProfile, Prediction
+from automl_db.models import Base, Dataset, DatasetProfile, Prediction
 from automl_db.schemas import (
     FinishedTraining,
     HistoryQuery,
     Metric,
     PredictionResult,
+    ProfileJob,
     SplitSpec,
 )
 from automl_db.session import session_factory
+from automl_db.split_plan import Shuffle, SplitPlan
 from data_analysis.dataset_analysis import profile_dataset
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
@@ -34,6 +38,8 @@ from server.api.database import StorageSettings
 from server.main import create_app
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
+from worker.prepare_split import run_split_job
+from worker.profiling import run_profile_job
 from worker.split_storage import (
     describe_columns,
     load_fit_frames,
@@ -705,3 +711,286 @@ def test_real_autogluon_roundtrip(
         assert len(page.items) == 1 and page.items[0].prediction == prediction
         assert training.get_job(db, user, job).status == "completed"
         assert training.get_results(db, user, job)[1][0].metric_value == score
+
+
+def test_upload_dataset(
+    engine: Engine, factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Загружает CSV и ZIP, сверяет исходники и доступ двух владельцев."""
+    owner = _user(factory, "uploader")
+    other = _user(factory, "reader")
+    auth = _auth(owner)
+    raw = b"x;label\n3;1\n4;0\n"
+    buf = BytesIO()
+    with ZipFile(buf, "w") as archive:
+        archive.writestr("a.csv", raw)
+        archive.writestr("folder/b.csv", b"a,b\n1,2\n")
+    settings = StorageSettings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
+    with TestClient(create_app(engine=engine, storage_settings=settings)) as client:
+        for name, content in [("data.CSV", raw), ("batch.zip", buf.getvalue())]:
+            response = client.post(
+                "/datasets", files={"file": (name, content)}, headers=auth
+            )
+            assert response.status_code == 201
+            key = response.json()["dataset_id"]
+            assert response.json() == {"dataset_id": key, "profile_status": "pending"}
+            url = f"/datasets/{key}"
+            meta = client.get(url, headers=auth)
+            assert meta.status_code == 200
+            assert meta.json()["id"] == key
+            assert meta.json()["size_bytes"] == len(content)
+            assert meta.json()["original_name"] == name
+            assert "source_path" not in meta.json()
+            assert client.get(url, headers=_auth(other)).status_code == 404
+            assert client.get(f"{url}/profile", headers=auth).status_code == 409
+            with factory() as db:
+                row = datasets.get_dataset(db, owner, key)
+                assert (tmp_path / row.source_path).read_bytes() == content
+
+
+def test_upload_rejected(
+    engine: Engine, factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Отказ до публикации не оставляет файла или записи о загрузке."""
+    owner = _user(factory, "uploader")
+    auth = _auth(owner)
+    buf = BytesIO()
+    with ZipFile(buf, "w") as archive:
+        archive.writestr("readme.txt", "no tables")
+    settings = StorageSettings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
+    with TestClient(create_app(engine=engine, storage_settings=settings)) as client:
+        files = {"file": ("sample.csv", b"x,y\n1,2")}
+        assert client.post("/datasets", files=files).status_code == 401
+        assert client.post("/datasets", headers=auth).status_code == 422
+        for name, content in [
+            ("empty.csv", b""),
+            ("bad.csv", b"x,x\n1,2"),
+            ("a.txt", b"x,y\n1,2"),
+            ("bad.zip", b"broken"),
+            ("empty.zip", buf.getvalue()),
+        ]:
+            response = client.post(
+                "/datasets", files={"file": (name, content)}, headers=auth
+            )
+            assert response.status_code == 400
+        assert not list(tmp_path.iterdir())
+        # Не удастся создать каталог для публикации. Вставка должна откатиться.
+        (tmp_path / "datasets").write_text("occupied", encoding="utf-8")
+        failed = client.post("/datasets", files=files, headers=auth)
+        assert failed.status_code == 503
+        assert (tmp_path / "datasets").read_text(encoding="utf-8") == "occupied"
+    with factory() as db:
+        assert db.scalar(sa.select(sa.func.count()).select_from(Dataset)) == 0
+
+
+@pytest.mark.parametrize("extension", ["csv", "zip"])
+def test_profile_after_upload(
+    engine: Engine, factory: sessionmaker[Session], tmp_path: Path, extension: str
+) -> None:
+    """Обработчик получает зафиксированную загрузку и публикует читаемый снимок."""
+    owner = _user(factory, "owner")
+    auth = _auth(owner)
+    other = _auth(_user(factory, "second"))
+    settings = StorageSettings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
+    delivered: list[ProfileJob] = []
+
+    def process(job: ProfileJob) -> None:
+        delivered.append(ProfileJob.model_validate_json(job.model_dump_json()))
+        run_profile_job(factory, tmp_path, delivered[0])
+
+    raw = b"feature;label\n3;1\n4;0\n"
+    if extension == "zip":
+        buf = BytesIO()
+        with ZipFile(buf, "w") as archive:
+            archive.writestr("folder/only.csv", raw)
+        raw = buf.getvalue()
+    app = create_app(engine=engine, storage_settings=settings, enqueue_profile=process)
+    with TestClient(app) as client:
+        upload = client.post(
+            "/datasets",
+            files={"file": (f"sample.{extension}", raw)},
+            headers=auth,
+        )
+        assert upload.status_code == 201
+        key = upload.json()["dataset_id"]
+        assert upload.json()["profile_status"] == "pending"
+        assert delivered == [ProfileJob(user_id=owner, dataset_id=key, sep=";")]
+        url = f"/datasets/{key}"
+        assert client.get(url, headers=auth).json()["profile_status"] == "ready"
+        assert client.get(f"{url}/profile", headers=other).status_code == 404
+
+    # После перезапуска ни исходный файл, ни отправитель для чтения уже не нужны.
+    with factory() as db:
+        source = datasets.get_dataset(db, owner, key).source_path
+    (tmp_path / source).unlink()
+    with _client(engine) as client:
+        result = client.get(f"{url}/profile", headers=auth)
+        assert result.status_code == 200
+        facts = DatasetFacts.model_validate(result.json())
+        assert facts.dataset_id == facts.structure.dataset_version == key
+        assert facts.train is None and facts.target is None
+        assert facts.structure.scope == "structure"
+        assert facts.structure.source_n_rows == 2
+        assert set(facts.structure.columns) == {"feature", "label"}
+
+
+def test_profile_zip(
+    engine: Engine, factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Проверяет выбор таблицы, изоляцию и конкурентную доставку одного задания."""
+    owner = _user(factory, "owner")
+    other = _user(factory, "second")
+    auth = _auth(owner)
+    pending: list[ProfileJob] = []
+    settings = StorageSettings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
+    app = create_app(
+        engine=engine, storage_settings=settings, enqueue_profile=pending.append
+    )
+    buf = BytesIO()
+    with ZipFile(buf, "w") as archive:
+        archive.writestr("first.csv", b"a,b\n1,2")
+        archive.writestr("folder/train.csv", b"x\ty\n1\t2\n3\t4")
+    files = {"file": ("batch.zip", buf.getvalue())}
+    with TestClient(app) as client:
+        for member in ("", "absent.csv"):
+            response = client.post(
+                "/datasets", files=files, data={"member": member}, headers=auth
+            )
+            assert response.status_code == 400
+        assert not pending and not list(tmp_path.iterdir())
+        response = client.post(
+            "/datasets", files=files, data={"member": "folder/train.csv"}, headers=auth
+        )
+        assert response.status_code == 201
+        key = response.json()["dataset_id"]
+        job = pending.pop()
+        assert job.member == "folder/train.csv" and job.sep == "\t"
+        url = f"/datasets/{key}/profile"
+        assert client.get(url, headers=auth).status_code == 409
+        wrong_owner = job.model_copy(update={"user_id": other})
+        with pytest.raises(NotFound):
+            run_profile_job(factory, tmp_path, wrong_owner)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            calls = [
+                pool.submit(run_profile_job, factory, tmp_path, job) for _ in range(2)
+            ]
+            assert sorted(call.result() for call in calls) == [False, True]
+        assert not run_profile_job(factory, tmp_path, job)
+        profile = client.get(url, headers=auth).json()["structure"]
+        assert set(profile["columns"]) == {"x", "y"}
+        assert profile["n_rows"] == 2
+    with factory() as db:
+        assert db.scalar(sa.select(sa.func.count()).select_from(DatasetProfile)) == 1
+
+
+@pytest.mark.parametrize("failure", ["csv", "missing", "send"])
+def test_profile_failure(
+    engine: Engine, factory: sessionmaker[Session], tmp_path: Path, failure: str
+) -> None:
+    """Сбой после ответа 201 не оставляет ложного готового снимка."""
+    owner = _user(factory, "owner")
+    auth = _auth(owner)
+    settings = StorageSettings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
+    jobs: list[ProfileJob] = []
+
+    def process(job: ProfileJob) -> None:
+        jobs.append(job)
+        if failure == "send":
+            raise RuntimeError("private message")
+        if failure == "missing":
+            with factory() as db:
+                key = datasets.get_dataset(db, owner, job.dataset_id).source_path
+            (tmp_path / key).unlink()
+        run_profile_job(factory, tmp_path, job)
+
+    app = create_app(engine=engine, storage_settings=settings, enqueue_profile=process)
+    raw = b"x,y\n1,2\n3,4,5\n" if failure == "csv" else b"x,y\n1,2\n"
+    with TestClient(app) as client:
+        response = client.post(
+            "/datasets", files={"file": ("file.csv", raw)}, headers=auth
+        )
+        assert response.status_code == 201
+        url = "/datasets/" + response.json()["dataset_id"]
+        meta = client.get(url, headers=auth).json()
+        assert meta["profile_status"] == "failed"
+        assert meta["error_message"] and "private message" not in meta["error_message"]
+        assert str(tmp_path) not in meta["error_message"]
+        assert client.get(f"{url}/profile", headers=auth).status_code == 409
+        assert not run_profile_job(factory, tmp_path, jobs[0])
+    with factory() as db:
+        assert db.scalar(sa.select(sa.func.count()).select_from(DatasetProfile)) == 0
+
+
+def test_split_job(factory: sessionmaker[Session], tmp_path: Path) -> None:
+    """От зарегистрированного файла до конфигурации чата и чтения worker."""
+    owner = _user(factory, "preparer")
+    other = _user(factory, "reader")
+    source = _source().drop(columns="event_id")
+    source["a"] = ["x", "y", "z", "x"] * 25
+    raw = source.to_csv(index=False).encode()
+    with factory.begin() as db:
+        row = datasets.register_dataset(db, owner, "data.csv", len(raw))
+        key, path = row.id, tmp_path / row.source_path
+    path.parent.mkdir(parents=True)
+    path.write_bytes(raw)
+    job = ProfileJob(user_id=owner, dataset_id=key, sep=",")
+    assert run_profile_job(factory, tmp_path, job)
+    plan = SplitPlan(
+        target="label",
+        problem_type="binary",
+        features=["z", "a"],
+        rule=Shuffle(method="stratified"),
+    )
+    with factory.begin() as db:
+        chats.open_chat(db, owner, "preparation", key)
+        sid = datasets.create_split(db, owner, key, plan.spec())
+    with pytest.raises(NotFound):
+        run_split_job(factory, tmp_path, other, sid)
+    assert run_split_job(factory, tmp_path, owner, sid)
+    assert not run_split_job(factory, tmp_path, owner, sid)
+    request = TrainingRequest(target="label", task_type="binary", time_limit=60)
+    with factory.begin() as db:
+        saved = datasets.get_split(db, owner, sid)
+        assert saved.status == "ready" and saved.split_params["excluded_rows"] == 0
+        assert saved.split_params["source_rows"] == len(source)
+        chat = chats.open_chat(db, owner, "preparation", key, sid)
+        with pytest.raises(Conflict):
+            configurations.save_draft(
+                db, owner, chat.id, request.model_copy(update={"holdout_frac": 0.1})
+            )
+        cfg = configurations.save_draft(db, owner, chat.id, request)
+        configurations.confirm_configuration(db, owner, cfg)
+        training_id = training.create_job(db, owner, cfg, "test-inputs").job_id
+        another = datasets.create_split(db, owner, key, plan.spec())
+    assert run_split_job(factory, tmp_path, owner, another)
+    with factory.begin() as db:
+        assert training.claim_job(db, training_id)
+        inputs = training.load_training_input(db, training_id)
+        assert inputs.split_id == sid and inputs.has_tuning_data
+    train, tuning = load_fit_frames(tmp_path, inputs)
+    assert tuning is not None
+    assert (len(train), len(tuning), inputs.files.test.rows) == (70, 10, 20)
+    assert set(train) == {"a", "z", "label"}
+
+
+def test_split_failed(factory: sessionmaker[Session], tmp_path: Path) -> None:
+    """Пропавший исходник оставляет failed без публикации файлов и фактов."""
+    owner = _user(factory, "preparer")
+    plan = SplitPlan(
+        target="label",
+        problem_type="binary",
+        features=["a"],
+        rule=Shuffle(method="random"),
+    )
+    with factory.begin() as db:
+        _profile(db, owner, "missing")
+        sid = datasets.create_split(db, owner, "missing", plan.spec())
+    with pytest.raises(ValueError):
+        run_split_job(factory, tmp_path, owner, sid)
+    with factory() as db:
+        split = datasets.get_split(db, owner, sid)
+        assert split.status == "failed" and split.error_message
+        assert split.train_path is None
+        with pytest.raises(Conflict):
+            datasets.get_facts(db, owner, "missing", sid)
+    assert not run_split_job(factory, tmp_path, owner, sid)

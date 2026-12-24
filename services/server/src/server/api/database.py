@@ -1,21 +1,49 @@
 """Сессия на запрос, проверка JWT и маршруты личной истории."""
 
-from collections.abc import Iterator
-from typing import Annotated
+from collections.abc import Callable, Iterator
+from typing import Annotated, Literal
 
 import jwt
 from automl_core.facts import DatasetFacts
 from automl_db import datasets, history
 from automl_db.errors import Conflict, NotFound
 from automl_db.models import User
-from automl_db.schemas import DatasetInfo, Deleted, HistoryPage, HistoryQuery
+from automl_db.schemas import (
+    DatasetInfo,
+    Deleted,
+    HistoryPage,
+    HistoryQuery,
+    ProfileJob,
+)
 from automl_db.session import DatabaseSettings, make_engine, session_factory
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
+
+from server.storage.uploads import InvalidUpload, save_upload, submit_profile
+
+
+class DatasetCreated(BaseModel):
+    """Квитанция загрузки без серверных путей."""
+
+    dataset_id: str = Field(description="Идентификатор для чтения метаданных и профиля")
+    profile_status: Literal["pending"] = Field(
+        default="pending", description="Профиль ожидает обработки"
+    )
 
 
 class StorageSettings(DatabaseSettings):
@@ -30,6 +58,8 @@ class Database:
     """Ресурсы одного процесса приложения."""
 
     def __init__(self, settings: StorageSettings, engine: Engine | None = None) -> None:
+        self.enqueue_profile: Callable[[ProfileJob], None] | None = None
+        self.storage_root = settings.storage_root
         self.secret = settings.jwt_secret
         self.engine = engine
         self.owns_engine = engine is None
@@ -130,6 +160,42 @@ def clear_history(request: Request, owner: Owner, db: Db) -> Deleted:
             422, "Очистка всей собственной истории выполняется без параметров"
         )
     return Deleted(deleted_count=history.delete_history(db, owner))
+
+
+@router.post(
+    "/datasets",
+    status_code=201,
+    responses={400: {"description": "Неверный CSV или ZIP"}},
+)
+def upload_dataset(
+    request: Request,
+    owner: Owner,
+    background: BackgroundTasks,
+    file: Annotated[UploadFile, File(description="CSV или ZIP с таблицами CSV")],
+    member: Annotated[str | None, Form(description="Имя таблицы внутри ZIP")] = None,
+) -> DatasetCreated:
+    """Сохраняет исходник текущего пользователя для последующего анализа."""
+    database: Database = request.app.state.database
+    factory = get_factory(request)
+    send = database.enqueue_profile
+
+    try:
+        dataset_id, job = save_upload(
+            factory,
+            database.storage_root,
+            owner,
+            file.filename,
+            file.file,
+            member=member,
+            require_selection=send is not None,
+        )
+    except InvalidUpload as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(503, "Не удалось сохранить исходный файл") from exc
+    if send is not None and job is not None:
+        background.add_task(submit_profile, factory, send, job)
+    return DatasetCreated(dataset_id=dataset_id)
 
 
 @router.get("/datasets/{dataset_id}")

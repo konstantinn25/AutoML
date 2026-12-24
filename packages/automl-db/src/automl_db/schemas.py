@@ -45,6 +45,17 @@ def check_key(value: str) -> str:
     return value
 
 
+class ProfileJob(Contract):
+    """Параметры чтения одной таблицы без содержимого файла и серверных путей."""
+
+    user_id: int = Field(gt=0, description="Владелец загрузки из проверенного JWT")
+    dataset_id: FileID = Field(description="Идентификатор зарегистрированной загрузки")
+    sep: str = Field(pattern=r"^[,;\t]$", description="Разделитель полей CSV")
+    member: str | None = Field(
+        default=None, min_length=1, description="Точное имя таблицы в ZIP"
+    )
+
+
 class DatasetInfo(Contract):
     """Доступные владельцу метаданные исходника."""
 

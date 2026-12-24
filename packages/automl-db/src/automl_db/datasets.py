@@ -56,13 +56,14 @@ def get_dataset(
     return row
 
 
-def start_profile(db: Session, user_id: int, dataset_id: str) -> None:
+def start_profile(db: Session, user_id: int, dataset_id: str) -> Dataset:
     """Резервирует загрузку перед фоновым профилированием."""
     row = get_dataset(db, user_id, dataset_id, lock=True)
     if row.profile_status != "pending":
         raise Conflict("Задание уже взято")
     row.profile_status = "running"
     db.flush()
+    return row
 
 
 def publish_structure(db: Session, user_id: int, facts: DatasetFacts) -> None:
@@ -111,13 +112,14 @@ def get_split(
     return row
 
 
-def start_split(db: Session, user_id: int, split_id: int) -> None:
+def start_split(db: Session, user_id: int, split_id: int) -> DatasetSplit:
     """Захватывает одно ожидающее задание на подготовку."""
     row = get_split(db, user_id, split_id, lock=True)
     if row.status != "pending":
         raise Conflict("Разбиение уже взято")
     row.status = "running"
     db.flush()
+    return row
 
 
 def fail_preparation(
@@ -154,7 +156,13 @@ def split_prefix(dataset_id: str, split_id: int) -> str:
 
 
 def publish_split(
-    db: Session, user_id: int, split_id: int, files: SplitFiles, facts: DatasetFacts
+    db: Session,
+    user_id: int,
+    split_id: int,
+    files: SplitFiles,
+    facts: DatasetFacts,
+    *,
+    source_rows: int | None = None,
 ) -> None:
     """Публикует профиль train и манифест подготовленных файлов вместе."""
     row = get_split(db, user_id, split_id, lock=True)
@@ -186,6 +194,17 @@ def publish_split(
             and part.path != f"{split_prefix(row.dataset_id, split_id)}/{name}.parquet"
         ):
             raise ValueError("Ключ файла не соответствует разбиению")
+    if source_rows is not None:
+        used = files.train.rows + files.test.rows
+        if files.validation:
+            used += files.validation.rows
+        if used > source_rows:
+            raise ValueError("В выборках больше строк, чем в исходнике")
+        row.split_params = {
+            **row.split_params,
+            "source_rows": source_rows,
+            "excluded_rows": source_rows - used,
+        }
     row.train_path, row.train_rows = files.train.path, files.train.rows
     row.test_path, row.test_rows = files.test.path, files.test.rows
     if files.validation:

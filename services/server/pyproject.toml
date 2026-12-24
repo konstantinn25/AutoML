@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "automl-core",
     "automl-db",
+    "python-multipart>=0.0.37",
     "pyjwt>=2.10,<3",
     "fastapi>=0.166.0",
     "langchain>=1.5.3",
