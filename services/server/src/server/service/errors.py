@@ -21,13 +21,13 @@ class UnknownDatasetError(DialogError):
 
 
 @final
-class UnknownSessionError(DialogError):
+class UnknownDialogError(DialogError):
     status_code = 404
     detail = "Сессия не найдена"
 
 
 @final
-class SessionOwnershipError(DialogError):
+class DialogOwnershipError(DialogError):
     status_code = 403
     detail = "Сессия принадлежит другому пользователю"
 
@@ -39,7 +39,7 @@ class DatasetNotReadyError(DialogError):
 
 
 @final
-class InvalidSessionStateError(DialogError):
+class InvalidDialogStateError(DialogError):
     status_code = 409
     detail = "Действие недоступно в текущем состоянии сессии"
 

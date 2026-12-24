@@ -46,6 +46,8 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("error_message", sa.Text(), nullable=True),
+        sa.Column("sep", sa.String(length=1), nullable=True),
+        sa.Column("member", sa.Text(), nullable=True),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -198,6 +200,12 @@ def upgrade() -> None:
         sa.Column("dataset_id", sa.String(length=128), nullable=True),
         sa.Column("split_id", sa.BigInteger(), nullable=True),
         sa.Column(
+            "status",
+            sa.String(length=24),
+            server_default=sa.text("'discussion'"),
+            nullable=False,
+        ),
+        sa.Column(
             "revision", sa.BigInteger(), server_default=sa.text("0"), nullable=False
         ),
         sa.Column(
@@ -210,6 +218,11 @@ def upgrade() -> None:
             "length(trim(session_id)) > 0", name="ck_chat_sessions_session_id"
         ),
         sa.CheckConstraint("revision >= 0", name="ck_chat_sessions_revision"),
+        sa.CheckConstraint(
+            "status IN ('discussion', 'awaiting_confirmation', 'configuring', "
+            "'config_ready', 'training')",
+            name="ck_chat_sessions_status",
+        ),
         sa.CheckConstraint(
             "split_id IS NULL OR dataset_id IS NOT NULL", name="ck_chat_binding"
         ),

@@ -23,6 +23,7 @@ from server.service.errors import DialogError, RawDataMissingError
 from server.service.graphs import CachedGraphBuilder
 from server.service.prepare import prepare_facts_from_raw
 from server.service.registration import register_raw_dataset
+from server.service.worker import WorkerStub
 from server.settings import Settings
 from server.storage.datasets import DatasetRecord, InMemoryDatasetStore
 from server.storage.dialogs import DialogRecord, InMemoryDialogStore
@@ -111,9 +112,10 @@ def build_dialog(
         datasets=datasets,
         graphs=CachedGraphBuilder(lambda: llm, settings.agent_max_iterations),
         preparer=partial(prepare_facts_from_raw, sep=args.sep, encoding=args.encoding),
+        worker=WorkerStub(),
     )
 
-    return dialog, dialog.start_dialog_session(None, _CLI_USER_ID, record.dataset_id)
+    return dialog, dialog.start_dialog(None, _CLI_USER_ID, record.dataset_id)
 
 
 def run_chat() -> None:
@@ -167,7 +169,7 @@ def _resolve_confirmation(
     task: TaskDefinition,
 ) -> DialogRecord:
     """При ожидании подтверждения готовит train; возвращает актуальную сессию."""
-    session = dialog.get_session(None, session.dialog_id, _CLI_USER_ID)
+    session = dialog.get_dialog(None, session.dialog_id, _CLI_USER_ID)
 
     if session.status != "awaiting_confirmation":
         return session

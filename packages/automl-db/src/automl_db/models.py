@@ -234,7 +234,8 @@ class ChatSession(Base):
         ),
         sa.CheckConstraint("revision >= 0", name="ck_chat_sessions_revision"),
         sa.CheckConstraint(
-            "status IN ('discussion', 'awaiting_confirmation', 'configuring')",
+            "status IN ('discussion', 'awaiting_confirmation', 'configuring', "
+            "'config_ready', 'training')",
             name="ck_chat_sessions_status",
         ),
         sa.UniqueConstraint("user_id", "session_id", name="uq_chat_public_id"),

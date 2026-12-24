@@ -9,7 +9,13 @@ from .datasets import get_dataset, get_facts
 from .errors import Conflict, NotFound
 from .models import ChatSession, Message, User
 
-_CHAT_STATUSES = ("discussion", "awaiting_confirmation", "configuring")
+_CHAT_STATUSES = (
+    "discussion",
+    "awaiting_confirmation",
+    "configuring",
+    "config_ready",
+    "training",
+)
 
 
 def create_user(db: Session, login: str, password_hash: str) -> int:
@@ -56,6 +62,28 @@ def find_chat_by_dialog_id(db: Session, dialog_id: str) -> ChatSession | None:
     return db.scalars(
         select(ChatSession).where(ChatSession.session_id == dialog_id)
     ).first()
+
+
+def find_chat_by_dataset(
+    db: Session, user_id: int, dataset_id: str
+) -> ChatSession | None:
+    """Ищет диалог пары (пользователь, датасет); владельца подтверждает вызов."""
+    return db.scalars(
+        select(ChatSession)
+        .where(ChatSession.user_id == user_id, ChatSession.dataset_id == dataset_id)
+        .order_by(ChatSession.id)
+    ).first()
+
+
+def list_chats(db: Session, user_id: int) -> list[ChatSession]:
+    """Возвращает диалоги пользователя в порядке создания."""
+    return list(
+        db.scalars(
+            select(ChatSession)
+            .where(ChatSession.user_id == user_id)
+            .order_by(ChatSession.id)
+        )
+    )
 
 
 def open_chat(

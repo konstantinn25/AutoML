@@ -27,9 +27,10 @@ from langchain_core.messages import AIMessage
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from server.service.dialog import DialogService
-from server.service.errors import InvalidSessionStateError, SessionOwnershipError
+from server.service.errors import DialogOwnershipError, InvalidDialogStateError
 from server.service.graphs import FreshGraphBuilder
 from server.service.prepare import DbSplitPreparer
+from server.service.worker import WorkerStub
 from server.storage.datasets import DbDatasetStore
 from server.storage.dialogs import DbDialogStore
 from server.storage.messages import DbMessagesStore
@@ -171,8 +172,8 @@ def _prepared_split(
     return split_id
 
 
-def test_session_store_roundtrip(factory: sessionmaker[Session]) -> None:
-    """Сессии БД: создание пары, повтор, чтение, смена фазы"""
+def test_dialog_store_roundtrip(factory: sessionmaker[Session]) -> None:
+    """Диалоги БД: создание пары, повтор, чтение, смена фазы."""
     store = DbDialogStore()
     user = _user(factory, "u")
 
@@ -202,6 +203,62 @@ def test_session_store_roundtrip(factory: sessionmaker[Session]) -> None:
 
     with pytest.raises(KeyError), factory.begin() as db:
         _ = store.update_status(db, "missing", "configuring")
+
+
+def test_dialog_store_keeps_ui_phases(factory: sessionmaker[Session]) -> None:
+    """Фазы интерфейса config_ready и training сохраняются и читаются из БД."""
+    store = DbDialogStore()
+    user = _user(factory, "u")
+
+    with factory.begin() as db:
+        _ = register_dataset(db, user, "data.csv", 128, dataset_id="ph")
+
+    with factory.begin() as db:
+        created = store.get_or_create(db, user, "ph")
+
+    for status in ("config_ready", "training", "configuring"):
+        with factory.begin() as db:
+            updated = store.update_status(db, created.dialog_id, status)
+
+        assert updated.status == status
+
+        with factory.begin() as db:
+            loaded = store.get(db, created.dialog_id)
+
+        assert loaded is not None
+        assert loaded.status == status
+
+
+def test_dialog_store_lists_owner_dialogs_in_order(
+    factory: sessionmaker[Session],
+) -> None:
+    """Список диалогов БД фильтруется по владельцу и хранит порядок создания."""
+    store = DbDialogStore()
+    user = _user(factory, "u")
+    stranger = _user(factory, "other")
+
+    with factory.begin() as db:
+        _ = register_dataset(db, user, "data.csv", 128, dataset_id="first")
+        _ = register_dataset(db, stranger, "data.csv", 128, dataset_id="foreign")
+        _ = register_dataset(db, user, "data.csv", 128, dataset_id="second")
+
+    with factory.begin() as db:
+        first = store.get_or_create(db, user, "first")
+
+    with factory.begin() as db:
+        second = store.get_or_create(db, user, "second")
+
+    with factory.begin() as db:
+        _ = store.get_or_create(db, stranger, "foreign")
+
+    with factory.begin() as db:
+        dialogs = store.list_for_user(db, user)
+
+    assert [record.dialog_id for record in dialogs] == [
+        first.dialog_id,
+        second.dialog_id,
+    ]
+    assert [record.dataset_id for record in dialogs] == ["first", "second"]
 
 
 def test_chat_store_saves_history_and_draft(
@@ -283,13 +340,14 @@ def test_dialog_db_flow_prepares_split(
             lambda: ScriptedChatModel(responses=[_SUBMIT_TASK]), 8
         ),
         preparer=DbSplitPreparer(factory, tmp_path).prepare,
+        worker=WorkerStub(),
     )
 
     with factory.begin() as db:
-        session = dialog.start_dialog_session(db, user, "flow")
+        session = dialog.start_dialog(db, user, "flow")
     assert session.status == "discussion"
 
-    with pytest.raises(InvalidSessionStateError):
+    with pytest.raises(InvalidDialogStateError):
         _ = asyncio.run(dialog.confirm_task(factory, session.dialog_id, user))
 
     result = asyncio.run(
@@ -297,7 +355,7 @@ def test_dialog_db_flow_prepares_split(
     )
     assert result.task is not None and result.task.target == "label"
 
-    with pytest.raises(SessionOwnershipError):
+    with pytest.raises(DialogOwnershipError):
         _ = asyncio.run(dialog.confirm_task(factory, session.dialog_id, user + 1))
 
     updated = asyncio.run(dialog.confirm_task(factory, session.dialog_id, user))
@@ -333,10 +391,11 @@ def test_dialog_db_flow_rejects_unprepared_profile(
             lambda: ScriptedChatModel(responses=[_SUBMIT_TASK]), 8
         ),
         preparer=DbSplitPreparer(factory, tmp_path).prepare,
+        worker=WorkerStub(),
     )
 
     with factory.begin() as db, pytest.raises(DatasetNotReadyError):
-        _ = dialog.start_dialog_session(db, user, "raw")
+        _ = dialog.start_dialog(db, user, "raw")
 
 
 def test_run_split_job_rejects_repeated_delivery(

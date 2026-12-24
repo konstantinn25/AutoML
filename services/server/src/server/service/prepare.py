@@ -100,9 +100,7 @@ class DbSplitPreparer:
         )
 
         with self._factory.begin() as db:
-            facts = get_facts(
-                db, record.owner_id, record.dataset_id, split_id
-            )
+            facts = get_facts(db, record.owner_id, record.dataset_id, split_id)
 
         return PreparedSplit(facts=facts, split_id=split_id)
 

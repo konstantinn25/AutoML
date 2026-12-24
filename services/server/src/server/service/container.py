@@ -19,6 +19,7 @@ from server.service.prepare import (
     prepare_facts_from_raw,
 )
 from server.service.registration import register_datasets_from_settings
+from server.service.worker import WorkerStub
 from server.settings import Settings
 from server.storage.database import Database
 from server.storage.datasets import DatasetStore, DbDatasetStore, InMemoryDatasetStore
@@ -39,6 +40,7 @@ class AppContainer:
     dialogs: DialogStore
     datasets: DatasetStore
     dialog_service: DialogService
+    worker: WorkerStub
 
     def __init__(
         self,
@@ -49,14 +51,16 @@ class AppContainer:
         dialogs: DialogStore,
         datasets: DatasetStore,
         dialog_service: DialogService,
+        worker: WorkerStub,
     ) -> None:
-        """Хранит настройки, ресурсы БД, хранилища и сервис диалога."""
+        """Хранит настройки, хранилища, сервис диалога и заглушку worker."""
         self.settings = settings
         self.database = database
         self.messages = messages
         self.dialogs = dialogs
         self.datasets = datasets
         self.dialog_service = dialog_service
+        self.worker = worker
 
 
 def build_container(
@@ -69,6 +73,7 @@ def build_container(
     dialogs: DialogStore | None = None,
     datasets: DatasetStore | None = None,
     preparer: TrainPreparer | None = None,
+    worker: WorkerStub | None = None,
 ) -> AppContainer:
     """
     Собирает контейнер; внедрённые хранилища и модель используются как есть.
@@ -92,9 +97,6 @@ def build_container(
         and dialogs is None
         and datasets is None
     ):
-        if database.factory is None:
-            raise RuntimeError("Не настроено подключение к PostgreSQL")
-
         messages = DbMessagesStore()
         dialogs = DbDialogStore()
         datasets = DbDatasetStore(database.storage_root)
@@ -116,12 +118,15 @@ def build_container(
         graphs = CachedGraphBuilder(llm_factory, settings.agent_max_iterations)
         preparer = preparer or prepare_facts_from_raw
 
+    worker = worker or WorkerStub()
+
     dialog = DialogService(
         messages=messages,
         dialogs=dialogs,
         datasets=datasets,
         graphs=graphs,
         preparer=preparer,
+        worker=worker,
     )
 
     return AppContainer(
@@ -131,6 +136,7 @@ def build_container(
         dialogs=dialogs,
         datasets=datasets,
         dialog_service=dialog,
+        worker=worker,
     )
 
 

@@ -440,7 +440,7 @@ def test_chat_survives_restart(
     with _client(engine, ScriptedChatModel(responses=[ask])) as client:
         assert (
             client.post(
-                "/api/v1/chat", json={"session_id": "trial", "message": "x"}
+                "/api/v1/chat", json={"dialog_id": "trial", "message": "x"}
             ).status_code
             == 401
         )
@@ -449,10 +449,10 @@ def test_chat_survives_restart(
             params={"split_id": split},
             headers=_auth(user),
         ).json()
-        sid = session["session_id"]
+        sid = session["dialog_id"]
         result = client.post(
             "/api/v1/chat",
-            json={"session_id": sid, "message": "Нужно обучить модель"},
+            json={"dialog_id": sid, "message": "Нужно обучить модель"},
             headers=_auth(user),
         )
         assert result.status_code == 200 and result.json()["awaiting_user"]
