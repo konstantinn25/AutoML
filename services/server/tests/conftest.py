@@ -1,63 +1,47 @@
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, override
 
-import pandas as pd
 import pytest
-from automl_core.facts import DatasetFacts, prepare_facts
-from data_analysis.dataset_profile import ColumnProfile, DatasetProfile
 from fastapi import FastAPI
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from pydantic import SecretStr
+from server.auth.jwt import create_access_token
 from server.main import create_app
+from server.service.container import AppContainer, build_container
+from server.service.registration import register_raw_dataset
+from server.settings import Settings
 from server.storage.datasets import InMemoryDatasetStore
 from server.storage.memory import InMemoryChatStore
+from server.storage.sessions import InMemorySessionStore
 
 TEST_DATASET_ID = "test-dataset"
 
+TEST_USERNAME = "tester"
+TEST_PASSWORD = "test-password"
 
-def structure_facts_for_test() -> DatasetFacts:
-    """Минимальные структурные факты: механике диалога достаточно базовых тулов."""
-    column = ColumnProfile(
-        dtype="int64", kind="numeric", n_missing=0, n_unique=2, max_frequency=1
-    )
+TEST_JWT_SECRET = "test-secret-0123456789abcdef0123456789"
 
-    profile = DatasetProfile(
-        scope="structure",
-        n_rows=2,
-        n_duplicate_rows=0,
-        columns={"a": column},
-    )
+TEST_SETTINGS = Settings(
+    jwt_secret=SecretStr(TEST_JWT_SECRET),
+    jwt_algorithm="HS256",
+    jwt_expire_minutes=30,
+    auth_username=TEST_USERNAME,
+    auth_password=SecretStr(TEST_PASSWORD),
+)
 
-    return DatasetFacts(dataset_id=TEST_DATASET_ID, structure=profile)
-
-
-def train_facts_for_test(dataset_id: str = TEST_DATASET_ID) -> DatasetFacts:
-    """Факты с подготовленной обучающей частью: доступны терминальные submit-тулы."""
-    train = pd.DataFrame(
-        {
-            "id": range(80),
-            "label": [0, 1] * 40,
-            "feature": [float(value) for value in range(80)],
-        }
-    )
-
-    return prepare_facts(
-        dataset_id,
-        None,
-        train,
-        target="label",
-        problem_type="binary",
-        approved_labels=[0, 1],
-    )
+DATASET_CSV = "a,label\n1,0\n2,1\n3,0\n4,1\n"
 
 
-def train_dataset_store(dataset_id: str = TEST_DATASET_ID) -> InMemoryDatasetStore:
-    """Хранилище с единственным датасетом, у которого подготовлен train."""
-    store = InMemoryDatasetStore()
-    store.register(train_facts_for_test(dataset_id))
-    return store
+def write_raw_dataset(tmp_path: Path, name: str = TEST_DATASET_ID) -> Path:
+    """Создаёт небольшой CSV: числовой признак и бинарный таргет."""
+    path = tmp_path / f"{name}.csv"
+    _ = path.write_text(DATASET_CSV, encoding="utf-8")
+
+    return path
 
 
 class ScriptedChatModel(BaseChatModel):
@@ -109,24 +93,61 @@ def make_llm() -> Callable[[list[AIMessage]], ScriptedChatModel]:
 
 
 @pytest.fixture()
-def make_app(
+def make_container(
     make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
-) -> Callable[..., FastAPI]:
-    """Фабрика приложения с подменённой моделью и чистым in-memory хранилищем
+    tmp_path: Path,
+) -> Callable[..., AppContainer]:
+    """
+    Фабрика контейнера со скриптованной моделью и чистыми in-memory хранилищами.
 
-    Без явного хранилища фактов регистрируется минимальный структурный датасет:
-    привязка датасета обязательна для любого хода диалога.
+    Единственный датасет регистрируется из временного CSV и принадлежит
+    тестовому пользователю; состав датасетов задаёт вызывающий код.
     """
 
     def _make(
         responses: list[AIMessage],
-        datasets: InMemoryDatasetStore | None = None,
-    ) -> FastAPI:
-        if datasets is None:
-            datasets = InMemoryDatasetStore()
-            datasets.register(structure_facts_for_test())
-        return create_app(
-            llm=make_llm(responses), store=InMemoryChatStore(), datasets=datasets
+        dataset_name: str = TEST_DATASET_ID,
+    ) -> AppContainer:
+        datasets = InMemoryDatasetStore()
+
+        _ = register_raw_dataset(
+            datasets,
+            write_raw_dataset(tmp_path, dataset_name),
+            owner_id=TEST_USERNAME,
+        )
+
+        return build_container(
+            TEST_SETTINGS,
+            llm=make_llm(responses),
+            chats=InMemoryChatStore(),
+            sessions=InMemorySessionStore(),
+            datasets=datasets,
         )
 
     return _make
+
+
+@pytest.fixture()
+def make_app(
+    make_container: Callable[..., AppContainer],
+) -> Callable[..., FastAPI]:
+    """Фабрика приложения на контейнере с подменённой моделью"""
+
+    def _make(responses: list[AIMessage], **kwargs: Any) -> FastAPI:
+        return create_app(make_container(responses, **kwargs))
+
+    return _make
+
+
+@pytest.fixture()
+def auth_headers() -> dict[str, str]:
+    """Заголовок Authorization с валидным токеном тестового аккаунта."""
+    token = create_access_token(TEST_USERNAME, TEST_USERNAME, TEST_SETTINGS)
+
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture()
+def auth_credentials() -> dict[str, str]:
+    """Учётные данные тестового сервисного аккаунта."""
+    return {"username": TEST_USERNAME, "password": TEST_PASSWORD}

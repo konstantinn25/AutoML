@@ -1,3 +1,5 @@
+"""Настройки приложения."""
+
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -30,7 +32,52 @@ class Settings(BaseSettings):
         description="Лимит шагов цикла агента за один ход диалога",
     )
 
+    dataset_data_path: str | None = Field(
+        default=None,
+        description=(
+            "Путь к CSV/ZIP исходного датасета для регистрации при старте; "
+            "заглушка загрузки через API и профилирования в worker"
+        ),
+    )
+
+    dataset_owner_id: str = Field(
+        default="local",
+        min_length=1,
+        description=(
+            "Владелец датасетов, зарегистрированных из настроек; "
+            "заглушка до Metadata DB"
+        ),
+    )
+
     dataset_facts_path: str | None = Field(
         default=None,
-        description="Локальный JSON подготовленных фактов (временно)",
+        description="JSON подготовленных фактов для отладочного режима CLI (--facts)",
+    )
+
+    jwt_secret: SecretStr | None = Field(
+        default=None,
+        description=(
+            "Секрет подписи JWT-токенов доступа к API; для HS256 не короче 32 байт."
+        ),
+    )
+
+    jwt_algorithm: str = Field(
+        default="HS256",
+        description="Алгоритм подписи JWT-токенов",
+    )
+
+    jwt_expire_minutes: int = Field(
+        default=30,
+        ge=1,
+        description="Время жизни access-токена в минутах",
+    )
+
+    auth_username: str | None = Field(
+        default=None,
+        description="Имя аккаунта",
+    )
+
+    auth_password: SecretStr | None = Field(
+        default=None,
+        description="Пароль аккаунта",
     )

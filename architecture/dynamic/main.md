@@ -9,6 +9,11 @@ sequenceDiagram
     participant storage as File Storage
     participant provider as LLM Provider
 
+    user ->> page: Вводит учётные данные
+    page ->> server: Запрашивает токен
+    server ->> server: Проверяет учётные данные, подписывает JWT
+    server -->> page: Access token (JWT)
+
     user ->>page: Загружает датасет
     page ->> server: Загружает датасет
     server -->> page: Подтверждение приёма, ID задачи
@@ -35,6 +40,14 @@ sequenceDiagram
         end
     end
 
+    user ->> page: Открывает диалог по датасету
+    page ->> server: Создаёт сессию диалога (dataset_id)
+    server ->> database: Сохраняет сессию (user_id, dataset_id, статус)
+    database -->> server: Сессия сохранена
+    server -->> page: Сессия (ID, статус)
+
+    note over server: Сессия уникальна для пары (user_id, dataset_id):<br/>один диалог на датасет у пользователя
+
     user ->> page: Вводит промпт
     page ->> server: Передаёт промпт
 
@@ -55,6 +68,24 @@ sequenceDiagram
                 page ->> server: Ответ
             else Вызов тула
                 server ->> server: Выполнение тула
+
+                alt Тул submit_task: постановка задачи
+                    server ->> database: Сохраняет историю и статус сессии "ожидает подтверждения"
+                    server -->> page: Постановка задачи (таргет, тип)
+                    page -->> user: Показывает постановку задачи
+                    user ->> page: Подтверждает или отклоняет постановку
+                    page ->> server: Решение пользователя
+
+                    alt Постановка отклонена
+                        server ->> server: Продолжает уточняющий диалог
+                    else Постановка подтверждена
+                        server ->> server: Готовит train вне графа агента
+                        server ->> database: Сохраняет полные факты и статус сессии "конфигурация"
+                        server ->> server: Пересобирает граф с полным набором тулов
+                    end
+                else Обычный тул
+                    server ->> server: Возвращает результат агенту
+                end
             else Сгенерирована конфигурация
                 server ->> server: Валидирует конфигурацию
 

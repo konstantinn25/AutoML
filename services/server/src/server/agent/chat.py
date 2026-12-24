@@ -8,7 +8,7 @@ from server.agent.tools import INTERRUPTING_TOOLS
 
 
 def is_interrupt_pending(messages: list[AnyMessage]) -> bool:
-    """Определяет, завершён ли предыдущий ход прерывающим тулом без ответа"""
+    """Определяет, завершён ли предыдущий ход прерывающим тулом без ответа."""
     if not messages:
         return False
 

@@ -13,6 +13,7 @@ dependencies = [
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "typeguard>=4.7.0",
+    "pyjwt>=2.8.0",
     "uvicorn>=0.56.0",
 ]
 

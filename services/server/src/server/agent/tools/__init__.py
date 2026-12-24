@@ -1,3 +1,5 @@
+"""Реестр тулов агента."""
+
 from server.agent.tools.ask_user import ask_user
 
 # Прерывающие тулы: исполнение завершает ход после tools_node и ждёт пользователя.

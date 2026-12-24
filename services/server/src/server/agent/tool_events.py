@@ -6,6 +6,7 @@
 читают их из того же потока, что и состояние.
 """
 
+from collections.abc import Awaitable, Callable
 from typing import Literal
 
 from langgraph.config import get_stream_writer
@@ -19,6 +20,10 @@ class ToolUsageEvent(BaseModel):
     name: str = Field(min_length=1, description="Имя исполненного тула")
     status: Literal["ok", "error"] = Field(description="Итог исполнения тула")
     error: str | None = Field(description="Ошибка при выполнении тула")
+
+
+ToolEventCallback = Callable[[ToolUsageEvent], Awaitable[None]]
+"""Подписчик на события тулов; вызывается в момент исполнения, а не в конце хода."""
 
 
 def emit_tool_usage(
