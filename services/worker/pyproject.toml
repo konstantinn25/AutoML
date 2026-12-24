@@ -5,6 +5,8 @@ description = "AutoGluon Worker"
 requires-python = ">=3.12"
 dependencies = [
     "automl-core",
+    "automl-db",
+    "pyarrow>=17",
     "autogluon-tabular>=1.6.3",
     "pandas>=2.3.3",
     "scikit-learn>=1.9.1",
@@ -19,3 +21,4 @@ build-backend = "uv_build"
 
 [tool.uv.sources]
 automl-core = { workspace = true }
+automl-db = { workspace = true }
