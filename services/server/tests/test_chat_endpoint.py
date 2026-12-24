@@ -4,6 +4,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+from tests.conftest import TEST_DATASET_ID
+
 
 def _ask_user_message(question: str) -> AIMessage:
     """Собирает ответ модели с прерывающим тулом ask_user"""
@@ -24,7 +26,7 @@ def test_chat_returns_plain_reply(
 
     response = client.post(
         "/api/v1/chat",
-        json={"session_id": "s1", "message": "Привет"},
+        json={"session_id": "s1", "message": "Привет", "dataset_id": TEST_DATASET_ID},
     )
 
     assert response.status_code == 200
@@ -38,8 +40,15 @@ def test_history_accumulates_across_turns(
     app = make_app([AIMessage(content="Ответ агента")])
     client = TestClient(app)
 
-    _ = client.post("/api/v1/chat", json={"session_id": "s1", "message": "Первое"})
-    _ = client.post("/api/v1/chat", json={"session_id": "s1", "message": "Второе"})
+    _ = client.post(
+        "/api/v1/chat",
+        json={"session_id": "s1", "message": "Первое", "dataset_id": TEST_DATASET_ID},
+    )
+
+    _ = client.post(
+        "/api/v1/chat",
+        json={"session_id": "s1", "message": "Второе", "dataset_id": TEST_DATASET_ID},
+    )
 
     history = app.state.store.load_history("s1")
     assert len(history) == 3
@@ -57,14 +66,22 @@ def test_ask_user_interrupts_and_continues(
 
     first = client.post(
         "/api/v1/chat",
-        json={"session_id": "s1", "message": "Поставь задачу"},
+        json={
+            "session_id": "s1",
+            "message": "Поставь задачу",
+            "dataset_id": TEST_DATASET_ID,
+        },
     ).json()
 
     assert first == {"reply": "Какой таргет?", "awaiting_user": True}
 
     second = client.post(
         "/api/v1/chat",
-        json={"session_id": "s1", "message": "цена дома"},
+        json={
+            "session_id": "s1",
+            "message": "цена дома",
+            "dataset_id": TEST_DATASET_ID,
+        },
     ).json()
 
     assert second == {"reply": "Конфигурация готова", "awaiting_user": False}
@@ -81,6 +98,38 @@ def test_empty_message_rejected(
     """Пустое сообщение отклоняется схемой запроса"""
     client = TestClient(make_app([AIMessage(content="ok")]))
 
-    response = client.post("/api/v1/chat", json={"session_id": "s1", "message": ""})
+    response = client.post(
+        "/api/v1/chat",
+        json={"session_id": "s1", "message": "", "dataset_id": TEST_DATASET_ID},
+    )
 
     assert response.status_code == 422
+
+
+def test_dataset_id_required_before_cycle(
+    make_app: Callable[[list[AIMessage]], FastAPI],
+) -> None:
+    """Без привязки датасета ход отклоняется схемой, цикл агента не запускается"""
+    client = TestClient(make_app([AIMessage(content="Ответ")]))
+
+    response = client.post(
+        "/api/v1/chat", json={"session_id": "s1", "message": "Привет"}
+    )
+
+    assert response.status_code == 422
+
+
+def test_unknown_dataset_rejected_before_cycle(
+    make_app: Callable[[list[AIMessage]], FastAPI],
+) -> None:
+    """Незарегистрированный датасет отклоняется до запуска цикла агента"""
+    app = make_app([AIMessage(content="Ответ")])
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/chat",
+        json={"session_id": "s1", "message": "Привет", "dataset_id": "absent"},
+    )
+
+    assert response.status_code == 404
+    assert app.state.store.load_history("s1") == []

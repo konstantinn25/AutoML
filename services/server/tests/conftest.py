@@ -2,13 +2,34 @@ from collections.abc import Callable
 from typing import Any, override
 
 import pytest
+from automl_core.facts import DatasetFacts
+from data_analysis.dataset_profile import ColumnProfile, DatasetProfile
 from fastapi import FastAPI
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from server.main import create_app
+from server.storage.datasets import InMemoryDatasetStore
 from server.storage.memory import InMemoryChatStore
+
+TEST_DATASET_ID = "test-dataset"
+
+
+def structure_facts_for_test() -> DatasetFacts:
+    """Минимальные структурные факты: механике диалога достаточно базовых тулов."""
+    column = ColumnProfile(
+        dtype="int64", kind="numeric", n_missing=0, n_unique=2, max_frequency=1
+    )
+
+    profile = DatasetProfile(
+        scope="structure",
+        n_rows=2,
+        n_duplicate_rows=0,
+        columns={"a": column},
+    )
+
+    return DatasetFacts(dataset_id=TEST_DATASET_ID, structure=profile)
 
 
 class ScriptedChatModel(BaseChatModel):
@@ -62,10 +83,22 @@ def make_llm() -> Callable[[list[AIMessage]], ScriptedChatModel]:
 @pytest.fixture()
 def make_app(
     make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
-) -> Callable[[list[AIMessage]], FastAPI]:
-    """Фабрика приложения с подменённой моделью и чистым in-memory хранилищем"""
+) -> Callable[..., FastAPI]:
+    """Фабрика приложения с подменённой моделью и чистым in-memory хранилищем
 
-    def _make(responses: list[AIMessage]) -> FastAPI:
-        return create_app(llm=make_llm(responses), store=InMemoryChatStore())
+    Без явного хранилища фактов регистрируется минимальный структурный датасет:
+    привязка датасета обязательна для любого хода диалога.
+    """
+
+    def _make(
+        responses: list[AIMessage],
+        datasets: InMemoryDatasetStore | None = None,
+    ) -> FastAPI:
+        if datasets is None:
+            datasets = InMemoryDatasetStore()
+            datasets.register(structure_facts_for_test())
+        return create_app(
+            llm=make_llm(responses), store=InMemoryChatStore(), datasets=datasets
+        )
 
     return _make

@@ -29,3 +29,8 @@ class Settings(BaseSettings):
         ge=1,
         description="Лимит шагов цикла агента за один ход диалога",
     )
+
+    dataset_facts_path: str | None = Field(
+        default=None,
+        description="Локальный JSON подготовленных фактов (временно)",
+    )

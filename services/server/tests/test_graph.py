@@ -7,7 +7,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool, tool
 from server.agent.graph import build_graph
-from server.config.config import AutoGluonConfig
+from server.agent.tools.ask_user import ask_user
 
 from tests.conftest import ScriptedChatModel
 
@@ -35,7 +35,9 @@ def test_final_answer_ends_graph(
     make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
 ) -> None:
     """Ответ без tool-calls завершает граф за один шаг агента"""
-    graph = build_graph(llm=make_llm([AIMessage(content="Готово")]), max_iterations=8)
+    graph = build_graph(
+        llm=make_llm([AIMessage(content="Готово")]), max_iterations=8, tools=[]
+    )
 
     state = graph.invoke(
         {"messages": [HumanMessage(content="Привет")], "iterations": 0}
@@ -53,7 +55,7 @@ def test_ask_user_interrupts_before_tools_node(
 ) -> None:
     """Прерывающий тул завершает граф: tools_node не исполняется"""
     question = _tool_call("ask_user", {"question": "Какой таргет?"}, "call_1")
-    graph = build_graph(llm=make_llm([question]), max_iterations=8)
+    graph = build_graph(llm=make_llm([question]), max_iterations=8, tools=[ask_user])
 
     state = graph.invoke(
         {"messages": [HumanMessage(content="Поставь задачу")], "iterations": 0}
@@ -106,52 +108,23 @@ def test_iteration_limit_stops_loop(_noop_tool: Any) -> None:
     assert state["iterations"] == 2
 
 
-def test_submit_config_executes_and_returns_to_agent(
-    make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
-) -> None:
-    """Тул ``submit_config`` исполняется в графе и возвращает конфигурацию агенту"""
-    submit = _tool_call(
-        "submit_config",
-        {"task_type": "binary", "target": "churn", "time_limit": 60},
-        "call_1",
-    )
-
-    graph = build_graph(
-        llm=make_llm([submit, AIMessage(content="Конфигурация передана")]),
-        max_iterations=8,
-    )
-
-    state = graph.invoke(
-        {"messages": [HumanMessage(content="Собери конфигурацию")], "iterations": 0}
-    )
-
-    tool_messages = [
-        message for message in state["messages"] if isinstance(message, ToolMessage)
-    ]
-
-    assert len(tool_messages) == 1
-    assert tool_messages[0].name == "submit_config"
-
-    config = AutoGluonConfig.model_validate_json(str(tool_messages[0].content))
-
-    assert config.target == "churn"
-    assert config.presets == "medium_quality"
-    assert state["messages"][-1].content == "Конфигурация передана"
-
-
 def test_invalid_tool_args_return_error_to_agent(
     make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
 ) -> None:
     """Ошибка валидации аргументов тула возвращается агенту, не прерывая граф"""
-    submit = _tool_call(
-        "submit_config",
-        {"task_type": "clustering", "target": "churn"},
-        "call_1",
-    )
+
+    @tool("strict", description="Тул с обязательным числовым аргументом")
+    def strict(limit: int) -> str:
+        """Возвращает ok"""
+        _ = limit
+        return "ok"
+
+    bad = _tool_call("strict", {"limit": "много"}, "call_1")
 
     graph = build_graph(
-        llm=make_llm([submit, AIMessage(content="Исправляю конфигурацию")]),
+        llm=make_llm([bad, AIMessage(content="Исправляю вызов")]),
         max_iterations=8,
+        tools=[strict],
     )
 
     state = graph.invoke(
@@ -163,8 +136,8 @@ def test_invalid_tool_args_return_error_to_agent(
     ]
 
     assert len(tool_messages) == 1
-    assert "Ошибка исполнения тула" in tool_messages[0].content
-    assert state["messages"][-1].content == "Исправляю конфигурацию"
+    assert "Ошибка аргументов тула" in tool_messages[0].content
+    assert state["messages"][-1].content == "Исправляю вызов"
 
 
 def test_unknown_tool_returns_error_to_agent(_noop_tool: BaseTool) -> None:

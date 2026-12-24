@@ -1,7 +1,9 @@
 import sys
 from zipfile import ZipFile
-import json
-from automl_backend import train_from_request, evaluate_model
+from worker.automl_backend import evaluate_model, train_model
+from automl_core.configuration_builder import build_base_config, build_settings
+from automl_core.training_request import TrainingRequest
+from data_analysis.dataset_tools import ConfigurationProfile
 import pandas as pd
 from sklearn.model_selection import GroupShuffleSplit
 
@@ -17,8 +19,7 @@ def split_by_patient(data, test_size):
 def main(archive_path):
     with ZipFile(archive_path) as archive:
         name = next(
-            n for n in archive.namelist()
-            if n.split("/")[-1] == "diabetic_data.csv"
+            n for n in archive.namelist() if n.split("/")[-1] == "diabetic_data.csv"
         )
         with archive.open(name) as file:
             df = pd.read_csv(
@@ -27,9 +28,6 @@ def main(archive_path):
                 keep_default_na=False,
                 low_memory=False,
             )
-
-    with open("examples/dia01_request.json", encoding="utf-8") as file:
-        request_analysis = json.load(file)
 
     features = [
         "race",
@@ -45,13 +43,15 @@ def main(archive_path):
     id_columns = ["encounter_id", "patient_nbr"]
     df = df[features + id_columns + ["readmitted"]].copy()
 
-    data_profile = {
-        "columns": df.columns.tolist(),
-        "target_mapping": {
-            "три варианта исхода повторной госпитализации": "readmitted"
-        },
-        "columns_to_exclude": id_columns,
-    }
+    request = TrainingRequest(
+        task_type="multiclass",
+        target="readmitted",
+        time_limit=600,
+    )
+    config_profile = ConfigurationProfile(
+        columns=df.columns.tolist(),
+        columns_to_exclude=id_columns,
+    )
 
     for column in ["admission_type_id", "admission_source_id"]:
         df[column] = df[column].astype(str)
@@ -79,20 +79,19 @@ def main(archive_path):
     }
     class_shares = {}
     for name, sample in samples.items():
-        print(f"{name}: {len(sample)} госпитализаций, "
-              f"{sample['patient_nbr'].nunique()} пациентов")
+        print(
+            f"{name}: {len(sample)} госпитализаций, "
+            f"{sample['patient_nbr'].nunique()} пациентов"
+        )
         assert set(sample["readmitted"]) == {"NO", ">30", "<30"}
         class_shares[name] = sample["readmitted"].value_counts(normalize=True) * 100
 
     print("\nДоли классов, %")
     print(pd.DataFrame(class_shares).round(2))
 
-    predictor, config, settings = train_from_request(
-        train_data,
-        request_analysis,
-        data_profile,
-        tuning_data=val_data,
-    )
+    config = build_base_config(request, config_profile)
+    settings = build_settings(request)
+    predictor = train_model(train_data, config, tuning_data=val_data)
     print("Сформированная конфигурация:", config)
     used_features = predictor.features()
     assert set(used_features).issubset(features), used_features

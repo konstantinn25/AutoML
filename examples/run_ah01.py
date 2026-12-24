@@ -2,7 +2,7 @@ import json
 import argparse
 from zipfile import ZipFile
 from sklearn.metrics import mean_absolute_error
-from automl_backend import train_model, evaluate_model
+from worker.automl_backend import train_model, evaluate_model
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
@@ -24,15 +24,21 @@ def main(archive_path, scenario_id):
     # Заполнение описания только там, где число объектов или площадь равны нулю.
     object_columns = {
         "GarageCars": ["GarageType", "GarageFinish", "GarageQual", "GarageCond"],
-        "TotalBsmtSF": ["BsmtQual", "BsmtCond", "BsmtExposure", "BsmtFinType1", "BsmtFinType2"],
+        "TotalBsmtSF": [
+            "BsmtQual",
+            "BsmtCond",
+            "BsmtExposure",
+            "BsmtFinType1",
+            "BsmtFinType2",
+        ],
         "Fireplaces": ["FireplaceQu"],
         "PoolArea": ["PoolQC"],
     }
     for count_column, description_columns in object_columns.items():
         absent = df[count_column] == 0
-        df.loc[absent, description_columns] = (
-            df.loc[absent, description_columns].fillna("Absent")
-        )
+        df.loc[absent, description_columns] = df.loc[
+            absent, description_columns
+        ].fillna("Absent")
 
     if scenario_id == "ah02":
         df = df.sort_values(["YrSold", "MoSold", "Id"])

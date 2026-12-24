@@ -4,10 +4,12 @@ version = "0.1.0"
 description = "FastAPI-сервер AutoML-системы: API и цикл агента на LangGraph"
 requires-python = ">=3.12"
 dependencies = [
+    "automl-core",
     "fastapi>=0.166.0",
     "langchain>=1.5.3",
     "langchain-openai>=1.8.8",
     "langgraph>=1.3.1",
+    "loguru>=0.8.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "uvicorn>=0.56.0",
@@ -22,3 +24,6 @@ packages = ["src/server"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.uv.sources]
+automl-core = { workspace = true }
