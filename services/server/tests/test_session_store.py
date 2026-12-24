@@ -77,3 +77,42 @@ def test_get_returns_copy() -> None:
     stored = store.get(record.session_id)
     assert stored is not None
     assert stored.status == "discussion"
+
+
+def test_list_for_user_returns_only_owner_in_order() -> None:
+    """Список сессий фильтруется по пользователю и сохраняет порядок создания"""
+    store = InMemorySessionStore()
+
+    first = store.get_or_create("user-1", "dataset-1")
+    _ = store.get_or_create("user-2", "dataset-2")
+    second = store.get_or_create("user-1", "dataset-3")
+
+    sessions = store.list_for_user("user-1")
+
+    assert [record.session_id for record in sessions] == [
+        first.session_id,
+        second.session_id,
+    ]
+    assert [record.dataset_id for record in sessions] == ["dataset-1", "dataset-3"]
+
+
+def test_list_for_user_reflects_status_updates() -> None:
+    """Список сессий читает актуальную фазу каждой сессии"""
+    store = InMemorySessionStore()
+    record = store.get_or_create("user-1", "dataset-1")
+    _ = store.update_status(record.session_id, "awaiting_confirmation")
+
+    sessions = store.list_for_user("user-1")
+
+    assert [record.status for record in sessions] == ["awaiting_confirmation"]
+
+
+def test_list_for_user_returns_copies() -> None:
+    """Изменение полученных записей не портит хранилище"""
+    store = InMemorySessionStore()
+    _ = store.get_or_create("user-1", "dataset-1")
+
+    sessions = store.list_for_user("user-1")
+    sessions[0].dataset_id = "changed"
+
+    assert store.list_for_user("user-1")[0].dataset_id == "dataset-1"

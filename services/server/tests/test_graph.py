@@ -100,7 +100,9 @@ def test_regular_tool_calls_execute_and_return_to_agent(
     _noop_tool: BaseTool,
 ) -> None:
     """Обычный тул исполняется, результат возвращается агенту как ``ToolMessage``"""
-    llm = ScriptedChatModel(responses=[_tool_call("noop", {}, "call_1")])
+    llm = ScriptedChatModel(
+        responses=[_tool_call("noop", {}, "call_1"), AIMessage(content="Готово")]
+    )
 
     graph = build_graph(llm=llm, max_iterations=2, tools=[_noop_tool])
 
@@ -114,6 +116,7 @@ def test_regular_tool_calls_execute_and_return_to_agent(
 
     assert len(tool_messages) == 1
     assert tool_messages[0].content == "ok"
+    assert state["messages"][-1].content == "Готово"
     assert state["iterations"] == 2
 
 

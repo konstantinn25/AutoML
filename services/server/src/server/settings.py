@@ -54,6 +54,14 @@ class Settings(BaseSettings):
         description="JSON подготовленных фактов для отладочного режима CLI (--facts)",
     )
 
+    uploads_dir: str | None = Field(
+        default=None,
+        description=(
+            "Каталог для загруженных через веб-интерфейс файлов датасетов; "
+            "по умолчанию - временный каталог системы."
+        ),
+    )
+
     jwt_secret: SecretStr | None = Field(
         default=None,
         description=(

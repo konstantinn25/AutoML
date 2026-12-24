@@ -1,0 +1,56 @@
+/* Экран входа */
+
+.login-screen {
+  height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.login-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 320px;
+  padding: 28px;
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.login-brand {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 20px;
+  text-align: center;
+}
+
+.login-subtitle {
+  margin: 0 0 8px;
+  color: var(--text-1);
+  text-align: center;
+}
+
+.login-error {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #5c2a2e;
+  border-radius: var(--radius);
+  background: #2a1517;
+  color: #f28b92;
+  font-size: 13px;
+}
+
+.login-card input {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  color: var(--text-0);
+}
+
+.login-card input:focus {
+  outline: none;
+  border-color: var(--accent);
+}

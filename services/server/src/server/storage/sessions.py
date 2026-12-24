@@ -6,7 +6,13 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
-SessionStatus = Literal["discussion", "awaiting_confirmation", "configuring"]
+SessionStatus = Literal[
+    "discussion",
+    "awaiting_confirmation",
+    "configuring",
+    "config_ready",
+    "training",
+]
 
 
 class SessionRecord(BaseModel):
@@ -17,7 +23,12 @@ class SessionRecord(BaseModel):
     dataset_id: str = Field(
         min_length=1, description="Датасет, к которому привязан диалог"
     )
-    status: SessionStatus = Field(description="Фаза двухфазного цикла агента")
+    status: SessionStatus = Field(
+        description=(
+            "Фаза цикла: обсуждение, подтверждение задачи, подготовка train, "
+            "конфигурация, готовность к запуску, обучение"
+        ),
+    )
 
 
 class SessionStore(Protocol):
@@ -39,6 +50,10 @@ class SessionStore(Protocol):
         Повторный вызов для той же пары возвращает существующую сессию;
         новый UUID создаётся только при первом обращении.
         """
+        ...
+
+    def list_for_user(self, user_id: str) -> list[SessionRecord]:
+        """Возвращает сессии пользователя в порядке создания."""
         ...
 
     def update_status(self, session_id: str, status: SessionStatus) -> SessionRecord:
@@ -99,3 +114,12 @@ class InMemorySessionStore:
             self._records[session_id] = updated
 
             return updated.model_copy(deep=True)
+
+    def list_for_user(self, user_id: str) -> list[SessionRecord]:
+        """Возвращает копии сессий пользователя в порядке создания."""
+        with self._lock:
+            return [
+                record.model_copy(deep=True)
+                for record in self._records.values()
+                if record.user_id == user_id
+            ]

@@ -53,7 +53,10 @@ def make_agent_node(
             for message in state["messages"]
         ]
 
-        response = llm_with_tools.invoke([SystemMessage(content=SYSTEM_PROMPT), *clean])
+        # config прокидывается в модель, чтобы токены ответа доходили до веб-потока
+        response = llm_with_tools.invoke(
+            [SystemMessage(content=SYSTEM_PROMPT), *clean], config=config
+        )
 
         # ask_user прерывает ход: оставляем ровно тот call, на который придёт ответ.
         interrupt = next(

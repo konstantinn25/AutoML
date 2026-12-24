@@ -23,9 +23,10 @@ from server.service.errors import DialogError, RawDataMissingError
 from server.service.graphs import GraphRegistry
 from server.service.prepare import prepare_facts_from_raw
 from server.service.registration import register_raw_dataset
+from server.service.worker import WorkerStub
 from server.settings import Settings
+from server.storage.chats import InMemoryChatStore
 from server.storage.datasets import DatasetRecord, InMemoryDatasetStore
-from server.storage.memory import InMemoryChatStore
 from server.storage.sessions import InMemorySessionStore, SessionRecord
 
 _CLI_USER_ID = "cli-user"
@@ -110,6 +111,7 @@ def build_dialog(
         datasets=datasets,
         graphs=GraphRegistry(lambda: llm, settings.agent_max_iterations),
         preparer=partial(prepare_facts_from_raw, sep=args.sep, encoding=args.encoding),
+        worker=WorkerStub(),
     )
 
     return dialog, dialog.start_session(_CLI_USER_ID, record.dataset_id)

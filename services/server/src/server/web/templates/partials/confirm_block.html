@@ -1,0 +1,18 @@
+<div class="confirm-block config-block">
+  <div class="confirm-title">Постановка задачи готова</div>
+  <div class="confirm-row">
+    Таргет: <span class="confirm-value">{{ confirmation.target }}</span>
+  </div>
+  <div class="confirm-row">
+    Тип задачи:
+    <span class="confirm-value">{{ confirmation.problem_type }}</span>
+  </div>
+  <button
+    class="btn btn--accent"
+    type="button"
+    data-confirm-url="/chat/sessions/{{ session_id }}/confirm-task"
+    onclick="confirmTask(this)"
+  >
+    Подтвердить и подготовить train
+  </button>
+</div>

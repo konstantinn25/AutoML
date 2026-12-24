@@ -77,12 +77,11 @@ def test_history_accumulates_across_turns(
     container: AppContainer = app.state.container
     history = container.chats.load_history(session["session_id"])
 
-    # Скриптованная модель возвращает один и тот же экземпляр ответа,
-    # поэтому второй ответ заменяет первый по id на прежней позиции истории.
-    assert len(history) == 3
+    assert len(history) == 4
     assert isinstance(history[0], HumanMessage)
     assert isinstance(history[1], AIMessage)
     assert isinstance(history[2], HumanMessage)
+    assert isinstance(history[3], AIMessage)
 
 
 def test_ask_user_interrupts_and_continues(
@@ -274,6 +273,99 @@ def test_confirm_without_pending_task_rejected(
     )
 
     assert response.status_code == 409
+
+
+def test_submit_config_reads_config_and_launch_sends_to_worker(
+    make_app: Callable[..., FastAPI],
+    auth_headers: dict[str, str],
+) -> None:
+    """submit_config возвращает конфигурацию; запуск обучения уходит в worker"""
+    app = make_app(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "submit_task",
+                        "args": {"target": "label", "problem_type": "binary"},
+                        "id": "task1",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "submit_config",
+                        "args": {"target": "label", "task_type": "binary"},
+                        "id": "config1",
+                    }
+                ],
+            ),
+        ]
+    )
+    client = TestClient(app)
+    session = _create_session(client, auth_headers)
+
+    _ = client.post(
+        "/api/v1/chat",
+        json={"session_id": session["session_id"], "message": "Поставь задачу"},
+        headers=auth_headers,
+    )
+    _ = client.post(
+        f"/api/v1/chat/{session['session_id']}/confirm-task", headers=auth_headers
+    )
+
+    config_turn = client.post(
+        "/api/v1/chat",
+        json={"session_id": session["session_id"], "message": "Собери конфигурацию"},
+        headers=auth_headers,
+    )
+
+    assert config_turn.status_code == 200
+    body = config_turn.json()
+
+    assert body["config"] is not None
+    assert body["config"]["dataset_id"] == TEST_DATASET_ID
+    assert body["config"]["config"]
+    assert body["config"]["settings"]
+
+    container: AppContainer = app.state.container
+    record = container.sessions.get(session["session_id"])
+
+    assert record is not None
+    assert record.status == "config_ready"
+
+    launched = client.post(
+        f"/api/v1/chat/{session['session_id']}/launch-training", headers=auth_headers
+    )
+
+    assert launched.status_code == 200
+    assert launched.json()["status"] == "training"
+
+    payload = container.worker.get(session["session_id"])
+
+    assert payload is not None
+    assert payload.dataset_id == TEST_DATASET_ID
+    assert payload.train_fingerprint == body["config"]["train_fingerprint"]
+
+
+def test_launch_without_config_rejected(
+    make_app: Callable[..., FastAPI],
+    auth_headers: dict[str, str],
+) -> None:
+    """Запуск обучения без конфигурации отклоняется по фазе сессии"""
+    app = make_app([AIMessage(content="Ответ")])
+    client = TestClient(app)
+    session = _create_session(client, auth_headers)
+
+    response = client.post(
+        f"/api/v1/chat/{session['session_id']}/launch-training", headers=auth_headers
+    )
+
+    assert response.status_code == 409
+    assert "Нет конфигурации" in response.json()["detail"]
+    assert app.state.container.worker.get(session["session_id"]) is None
 
 
 def test_unknown_session_rejected(

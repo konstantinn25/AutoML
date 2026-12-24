@@ -1,0 +1,12 @@
+<div class="confirm-block config-block">
+  <div class="confirm-title">Конфигурация готова</div>
+  {% for field in config_panel.fields %}
+  <div class="confirm-row">{{ field.name }}:</div>
+  <pre class="config-value">{{ field.value }}</pre>
+  {% endfor %}
+  <button class="btn btn--accent"
+          hx-post="/chat/sessions/{{ session_id }}/launch-training"
+          hx-target="#chat-pane"
+          hx-swap="outerHTML"
+          hx-disabled-elt="this">Подтвердить и запустить обучение</button>
+</div>

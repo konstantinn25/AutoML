@@ -20,8 +20,9 @@ from server.service.errors import (
 from server.service.graphs import GraphRegistry
 from server.service.prepare import prepare_facts_from_raw
 from server.service.registration import register_raw_dataset
+from server.service.worker import WorkerStub
+from server.storage.chats import InMemoryChatStore
 from server.storage.datasets import DatasetRecord, InMemoryDatasetStore
-from server.storage.memory import InMemoryChatStore
 from server.storage.sessions import InMemorySessionStore
 
 from tests.conftest import (
@@ -42,6 +43,17 @@ _SUBMIT_TASK = AIMessage(
     ],
 )
 
+_SUBMIT_CONFIG = AIMessage(
+    content="",
+    tool_calls=[
+        {
+            "name": "submit_config",
+            "args": {"target": "label", "task_type": "binary"},
+            "id": "config1",
+        }
+    ],
+)
+
 
 def build_service(
     tmp_path: Path,
@@ -49,10 +61,11 @@ def build_service(
     responses: list[AIMessage],
     *,
     dataset_name: str = TEST_DATASET_ID,
-) -> tuple[DialogService, InMemoryDatasetStore, InMemorySessionStore]:
+) -> tuple[DialogService, InMemoryDatasetStore, InMemorySessionStore, WorkerStub]:
     """Собирает сервис диалога с одним датасетом из временного CSV."""
     datasets = InMemoryDatasetStore()
     sessions = InMemorySessionStore()
+    worker = WorkerStub()
 
     _ = register_raw_dataset(
         datasets,
@@ -66,9 +79,10 @@ def build_service(
         datasets=datasets,
         graphs=GraphRegistry(lambda: make_llm(responses), 8),
         preparer=prepare_facts_from_raw,
+        worker=worker,
     )
 
-    return dialog, datasets, sessions
+    return dialog, datasets, sessions, worker
 
 
 def test_full_two_phase_flow(
@@ -76,7 +90,7 @@ def test_full_two_phase_flow(
     make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
 ) -> None:
     """Ход с постановкой задачи, подтверждение и ход с полным набором тулов"""
-    dialog, datasets, _ = build_service(
+    dialog, datasets, _, _ = build_service(
         tmp_path,
         make_llm,
         [_SUBMIT_TASK, AIMessage(content="Конфигурация готова")],
@@ -113,7 +127,7 @@ def test_run_turn_pushes_tool_events_to_callback(
     make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
 ) -> None:
     """События тулов доставляются подписчику в момент исполнения хода"""
-    dialog, _, _ = build_service(
+    dialog, _, _, _ = build_service(
         tmp_path,
         make_llm,
         [_SUBMIT_TASK, AIMessage(content="Готово")],
@@ -143,7 +157,7 @@ def test_start_session_is_idempotent(
     make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
 ) -> None:
     """Повторный старт возвращает ту же сессию пары"""
-    dialog, _, _ = build_service(tmp_path, make_llm, [AIMessage(content="ok")])
+    dialog, _, _, _ = build_service(tmp_path, make_llm, [AIMessage(content="ok")])
 
     first = dialog.start_session(TEST_USERNAME, TEST_DATASET_ID)
     second = dialog.start_session(TEST_USERNAME, TEST_DATASET_ID)
@@ -156,7 +170,7 @@ def test_confirm_requires_awaiting_status(
     make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
 ) -> None:
     """Подтверждение без постановки задачи отклоняется по фазе сессии"""
-    dialog, _, _ = build_service(tmp_path, make_llm, [AIMessage(content="ok")])
+    dialog, _, _, _ = build_service(tmp_path, make_llm, [AIMessage(content="ok")])
 
     session = dialog.start_session(TEST_USERNAME, TEST_DATASET_ID)
 
@@ -169,7 +183,9 @@ def test_confirm_requires_task_in_history(
     make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
 ) -> None:
     """Подтверждение без тула submit_task в истории отклоняется"""
-    dialog, _, sessions = build_service(tmp_path, make_llm, [AIMessage(content="ok")])
+    dialog, _, sessions, _ = build_service(
+        tmp_path, make_llm, [AIMessage(content="ok")]
+    )
 
     session = dialog.start_session(TEST_USERNAME, TEST_DATASET_ID)
     _ = sessions.update_status(session.session_id, "awaiting_confirmation")
@@ -197,6 +213,7 @@ def test_confirm_without_raw_data_rejected(
         datasets=datasets,
         graphs=GraphRegistry(lambda: make_llm([_SUBMIT_TASK]), 8),
         preparer=prepare_facts_from_raw,
+        worker=WorkerStub(),
     )
 
     session = dialog.start_session(TEST_USERNAME, "debug")
@@ -213,7 +230,7 @@ def test_foreign_user_denied(
     make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
 ) -> None:
     """Чужая сессия и чужой датасет недоступны"""
-    dialog, _, _ = build_service(tmp_path, make_llm, [AIMessage(content="ok")])
+    dialog, _, _, _ = build_service(tmp_path, make_llm, [AIMessage(content="ok")])
 
     session = dialog.start_session(TEST_USERNAME, TEST_DATASET_ID)
 
@@ -229,10 +246,127 @@ def test_unknown_session_denied(
     make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
 ) -> None:
     """Ход по несуществующей сессии отклоняется"""
-    dialog, _, _ = build_service(tmp_path, make_llm, [AIMessage(content="ok")])
+    dialog, _, _, _ = build_service(tmp_path, make_llm, [AIMessage(content="ok")])
 
     with pytest.raises(UnknownSessionError):
         _ = asyncio.run(dialog.run_turn("missing", TEST_USERNAME, "Привет"))
+
+
+def test_submit_config_ready_then_launch_sends_payload_to_worker(
+    tmp_path: Path,
+    make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
+) -> None:
+    """submit_config переводит сессию в config_ready; запуск уходит в worker."""
+    dialog, datasets, sessions, worker = build_service(
+        tmp_path,
+        make_llm,
+        [_SUBMIT_TASK, _SUBMIT_CONFIG],
+    )
+
+    session = dialog.start_session(TEST_USERNAME, TEST_DATASET_ID)
+
+    _ = asyncio.run(
+        dialog.run_turn(session.session_id, TEST_USERNAME, "Поставь задачу")
+    )
+    _ = asyncio.run(dialog.confirm_task(session.session_id, TEST_USERNAME))
+
+    result: TurnResult = asyncio.run(
+        dialog.run_turn(session.session_id, TEST_USERNAME, "Собери конфигурацию")
+    )
+
+    record = sessions.get(session.session_id)
+
+    assert result.config is not None
+    assert record is not None
+    assert record.status == "config_ready"
+
+    updated = dialog.launch_training(session.session_id, TEST_USERNAME)
+
+    assert updated.status == "training"
+
+    launched = worker.get(session.session_id)
+
+    assert launched is not None
+    assert launched.dataset_id == TEST_DATASET_ID
+    assert launched.train_fingerprint == result.config.train_fingerprint
+
+    stored = datasets.get(TEST_DATASET_ID, TEST_USERNAME)
+
+    assert stored is not None
+    assert stored.facts.train is not None
+
+
+def test_launch_requires_config_ready(
+    tmp_path: Path,
+    make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
+) -> None:
+    """Запуск обучения без конфигурации отклоняется по фазе сессии"""
+    dialog, _, _, worker = build_service(
+        tmp_path,
+        make_llm,
+        [AIMessage(content="ok")],
+    )
+
+    session = dialog.start_session(TEST_USERNAME, TEST_DATASET_ID)
+
+    with pytest.raises(InvalidSessionStateError, match="Нет конфигурации"):
+        _ = dialog.launch_training(session.session_id, TEST_USERNAME)
+
+    assert worker.get(session.session_id) is None
+
+
+def test_launch_requires_config_in_history(
+    tmp_path: Path,
+    make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
+) -> None:
+    """Запуск обучения без тула submit_config в истории отклоняется"""
+    dialog, _, sessions, _ = build_service(
+        tmp_path,
+        make_llm,
+        [AIMessage(content="ok")],
+    )
+
+    session = dialog.start_session(TEST_USERNAME, TEST_DATASET_ID)
+    _ = sessions.update_status(session.session_id, "config_ready")
+
+    with pytest.raises(InvalidSessionStateError, match="не найдена"):
+        _ = dialog.launch_training(session.session_id, TEST_USERNAME)
+
+
+def test_config_resubmission_returns_to_config_ready(
+    tmp_path: Path,
+    make_llm: Callable[[list[AIMessage]], ScriptedChatModel],
+) -> None:
+    """После запуска пользователь может попросить агента обновить конфигурацию."""
+    dialog, _, sessions, worker = build_service(
+        tmp_path,
+        make_llm,
+        [_SUBMIT_TASK, _SUBMIT_CONFIG],
+    )
+
+    session = dialog.start_session(TEST_USERNAME, TEST_DATASET_ID)
+    _ = asyncio.run(
+        dialog.run_turn(session.session_id, TEST_USERNAME, "Поставь задачу")
+    )
+    _ = asyncio.run(dialog.confirm_task(session.session_id, TEST_USERNAME))
+    _ = asyncio.run(
+        dialog.run_turn(session.session_id, TEST_USERNAME, "Собери конфигурацию")
+    )
+    _ = dialog.launch_training(session.session_id, TEST_USERNAME)
+
+    _ = asyncio.run(
+        dialog.run_turn(session.session_id, TEST_USERNAME, "Обнови конфигурацию")
+    )
+
+    record = sessions.get(session.session_id)
+
+    assert record is not None
+    assert record.status == "config_ready"
+
+    updated = dialog.launch_training(session.session_id, TEST_USERNAME)
+
+    assert updated.status == "training"
+    assert worker.get(session.session_id) is not None
 
 
 def _prepared_structure_only(dataset_id: str) -> DatasetFacts:

@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}AutoML{% endblock %}
+{% block content %}
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">AutoML</div>
+    <form class="new-chat"
+          hx-post="/chat/sessions"
+          hx-target="#chat-pane"
+          hx-swap="outerHTML"
+          enctype="multipart/form-data">
+      <input type="file" name="file" accept=".csv,.zip" hidden
+             onchange="this.form.requestSubmit()">
+      <button class="btn btn--accent btn--block" type="button"
+              onclick="this.form.querySelector('input[type=file]').click()">+ Новый диалог</button>
+    </form>
+    <nav id="session-list" class="session-list" aria-label="Диалоги">
+      {% include "partials/session_list.html" %}
+    </nav>
+    <div class="sidebar-footer">
+      <span class="username">{{ user }}</span>
+      <form method="post" action="/logout">
+        <button class="btn btn--ghost" type="submit">Выйти</button>
+      </form>
+    </div>
+  </aside>
+  <main class="chat-main">
+    {% if started %}
+      {% include "partials/chat_pane.html" %}
+    {% else %}
+      {% include "partials/start_button.html" %}
+    {% endif %}
+  </main>
+</div>
+{% endblock %}

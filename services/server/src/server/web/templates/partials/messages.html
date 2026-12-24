@@ -1,0 +1,17 @@
+<div id="messages" class="chat-messages">
+  {% for message in chat.messages %}
+  {% if message.role == "tool" %}
+  <div class="tool-note">{{ message.text }}</div>
+  {% else %}
+  <article class="message message--{{ message.role }}">
+    <div class="message-role">{{ "Вы" if message.role == "user" else "Агент" }}</div>
+    <div class="message-text">{{ message.text }}</div>
+  </article>
+  {% endif %}
+  {% else %}
+  <div class="chat-empty">Опишите вашу ML-задачу - агент поможет собрать конфигурацию.</div>
+  {% endfor %}
+  {% if chat.awaiting_user %}
+  <div class="chat-note">Агент ждёт вашего ответа.</div>
+  {% endif %}
+</div>
