@@ -4,6 +4,8 @@
 
 PATHS := services packages
 
+ARGS ?=
+
 help: ## Доступные команды
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-15s\033[0m %s\n", $$1, $$2}'
 
@@ -11,7 +13,7 @@ run: ## Запуск сервера с автообновлением
 	uv run --package server uvicorn server.main:app --reload
 
 debug: ## Запуск агента через CLI для дебага
-	uv run --package server python -m server.cli
+	uv run --package server python -m server.cli $(ARGS)
 
 sync: ## Синхронизация зависимостей
 	uv sync --all-packages

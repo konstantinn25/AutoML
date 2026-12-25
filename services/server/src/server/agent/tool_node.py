@@ -1,7 +1,7 @@
 """Узел исполнения тулов агента."""
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from automl_core.facts import FactError
 from automl_core.task_definition import TaskDefinition
@@ -10,11 +10,11 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.messages.tool import ToolCall
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
-from loguru import logger
 from pydantic import ValidationError
 
 from server.agent.agent_node import AgentNode
 from server.agent.state import AgentState
+from server.agent.tool_events import emit_tool_usage
 from server.agent.tools import TERMINATING_TOOLS
 
 
@@ -38,6 +38,9 @@ def _execute_call(tools_by_name: dict[str, BaseTool], call: ToolCall) -> ToolMes
     tool = tools_by_name.get(call["name"])
     artifact: dict[str, Any] | None = None
 
+    tool_status: Literal["ok", "error"] = "error"
+    tool_error: str | None = None
+
     if tool is None:
         observation = "Неизвестный тул"
     else:
@@ -45,15 +48,19 @@ def _execute_call(tools_by_name: dict[str, BaseTool], call: ToolCall) -> ToolMes
             result = tool.invoke(call["args"])
         except FactError as error:
             # Текст отказа фактов написан без значений данных и помогает модели.
-            observation = f"Ошибка исполнения тула: {error}"
+            tool_error = f"Ошибка исполнения тула: {error}"
+            observation = tool_error
         except ValidationError as error:
-            observation = f"Ошибка аргументов тула: {error}"
+            tool_error = f"Ошибка аргументов тула: {error}"
+            observation = tool_error
         except (ValueError, KeyError) as error:
-            observation = f"Ошибка конфигурации: {error}"
+            tool_error = f"Ошибка конфигурации: {error}"
+            observation = tool_error
         except Exception as error:
-            logger.warning(f"Внутренняя ошибка тула: {error}")
+            tool_error = f"Внутренняя ошибка тула: {error}"
             observation = "Ошибка исполнения тула: внутренняя ошибка."
         else:
+            tool_status = "ok"
             if isinstance(result, WorkerPayload):
                 # Полный payload сохраняется вне контекста модели.
                 artifact = result.model_dump(mode="json")
@@ -65,6 +72,10 @@ def _execute_call(tools_by_name: dict[str, BaseTool], call: ToolCall) -> ToolMes
                 observation = "Задача проверена и ожидает подтверждения пользователя."
             else:
                 observation = str(result)
+
+    # Событие использования уходит в поток графа в момент исполнения.
+    # CLI и веб показывают строку живо, без ожидания завершения хода.
+    emit_tool_usage(call["name"], tool_status, tool_error)
 
     return ToolMessage(
         content=observation,
