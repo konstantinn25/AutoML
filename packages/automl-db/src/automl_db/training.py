@@ -72,7 +72,10 @@ def claim_job(db: Session, job_id: int) -> bool:
     return db.scalar(stmt) is not None
 
 
-def _running(db: Session, job_id: int, lock: bool = False) -> TrainingJob:
+def _running_input(
+    db: Session, job_id: int, *, lock: bool = False
+) -> tuple[TrainingJob, TrainingInput]:
+    """Загружает запущенное задание и его данные с блокировкой при завершении."""
     stmt = select(TrainingJob).where(TrainingJob.id == job_id)
     if lock:
         stmt = stmt.with_for_update().execution_options(populate_existing=True)
@@ -81,17 +84,12 @@ def _running(db: Session, job_id: int, lock: bool = False) -> TrainingJob:
         raise NotFound("Запуск не найден")
     if job.status != "running":
         raise Conflict("Запуск не находится в состоянии running")
-    return job
 
-
-def load_training_input(db: Session, job_id: int) -> TrainingInput:
-    """Восстанавливает вход только захваченного запуска для доверенного worker."""
-    job = _running(db, job_id)
     cfg = get_configuration(db, job.user_id, job.configuration_id)
     split = get_split(db, job.user_id, cfg.split_id)
     files = split_files(split)
     payload = WorkerPayload.model_validate(cfg.worker_payload)
-    params = payload.model_dump(mode="json")["config"]
+    params = payload.config
     if (
         cfg.status != "confirmed"
         or payload.dataset_id != split.dataset_id
@@ -101,7 +99,7 @@ def load_training_input(db: Session, job_id: int) -> TrainingInput:
         or (files.validation is not None and params.get("holdout_frac") is not None)
     ):
         raise Conflict("Задание не соответствует сохранённым данным")
-    return TrainingInput(
+    return job, TrainingInput(
         job_id=job_id,
         split_id=split.id,
         spec=SplitSpec.model_validate(split),
@@ -110,11 +108,18 @@ def load_training_input(db: Session, job_id: int) -> TrainingInput:
     )
 
 
+def load_training_input(db: Session, job_id: int) -> TrainingInput:
+    """Восстанавливает вход только захваченного запуска для доверенного worker."""
+    _, inputs = _running_input(db, job_id)
+    return inputs
+
+
 def fail_job(
     db: Session, job_id: int, reason: str, *, before_dispatch: bool = False
 ) -> None:
     """Останавливает обучение либо ещё не отправленную задачу при отказе брокера."""
-    if not reason.strip():
+    reason = reason.strip()
+    if not reason:
         raise ValueError("Укажите безопасную причину сбоя")
     expected = "pending" if before_dispatch else "running"
     stmt = (
@@ -123,7 +128,7 @@ def fail_job(
         .values(
             status="failed",
             finished_at=func.clock_timestamp(),
-            error_message=reason.strip(),
+            error_message=reason,
         )
         .returning(TrainingJob.id)
     )
@@ -133,9 +138,8 @@ def fail_job(
 
 def complete_job(db: Session, job_id: int, result: FinishedTraining) -> int:
     """Атомарно фиксирует модель, оценки, отчёт и состояние завершения."""
-    job = _running(db, job_id, lock=True)
-    inputs = load_training_input(db, job_id)
-    config = inputs.payload.model_dump(mode="json")["config"]
+    job, inputs = _running_input(db, job_id, lock=True)
+    config = inputs.payload.config
     excluded = {inputs.spec.target, *config.get("ignored_columns", [])}
     expected = [col for col in inputs.files.columns if col.name not in excluded]
     if result.feature_schema != expected:
@@ -210,13 +214,16 @@ def get_results(
     db: Session, user_id: int, job_id: int
 ) -> tuple[Model, list[Metric], TrainingJob]:
     """Возвращает только завершённый результат. Отчёт находится в job.report."""
-    if get_job(db, user_id, job_id).status != "completed":
+    result = db.execute(
+        select(TrainingJob, Model)
+        .outerjoin(Model)
+        .where(TrainingJob.id == job_id, TrainingJob.user_id == user_id)
+    ).one_or_none()
+    if result is None:
+        raise NotFound("Запуск не найден")
+    job, model = result
+    if job.status != "completed" or model is None:
         raise Conflict("Результат ещё не опубликован")
-    model, job = db.execute(
-        select(Model, TrainingJob)
-        .join(TrainingJob)
-        .where(Model.user_id == user_id, TrainingJob.id == job_id)
-    ).one()
     rows = db.scalars(
         select(TrainingMetric)
         .where(TrainingMetric.model_id == model.id)

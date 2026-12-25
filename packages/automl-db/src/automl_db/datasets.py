@@ -184,15 +184,13 @@ def publish_split(
         (k, v.dtype) for k, v in train.columns.items()
     ]:
         raise ValueError("Не совпадают порядок колонок или их типы")
+    prefix = split_prefix(row.dataset_id, split_id)
     for name, part in (
         ("train", files.train),
         ("test", files.test),
         ("validation", files.validation),
     ):
-        if (
-            part
-            and part.path != f"{split_prefix(row.dataset_id, split_id)}/{name}.parquet"
-        ):
+        if part and part.path != f"{prefix}/{name}.parquet":
             raise ValueError("Ключ файла не соответствует разбиению")
     if source_rows is not None:
         used = files.train.rows + files.test.rows
@@ -229,20 +227,30 @@ def get_facts(
     db: Session, user_id: int, dataset_id: str, split_id: int | None = None
 ) -> DatasetFacts:
     """Читает конкретный снимок, исключая выбор по последней дате."""
-    dataset = get_dataset(db, user_id, dataset_id)
-    if dataset.profile_status != "ready":
+    row = db.execute(
+        select(Dataset.profile_status, DatasetSplit.status, DatasetProfile)
+        .select_from(Dataset)
+        .outerjoin(
+            DatasetSplit,
+            (DatasetSplit.dataset_id == Dataset.id) & (DatasetSplit.id == split_id),
+        )
+        .outerjoin(
+            DatasetProfile,
+            (DatasetProfile.dataset_id == Dataset.id)
+            & (DatasetProfile.split_id == split_id),
+        )
+        .where(Dataset.user_id == user_id, Dataset.id == dataset_id)
+    ).one_or_none()
+    if row is None:
+        raise NotFound("Датасет не найден")
+    status, split_status, profile = row
+    if status != "ready":
         raise Conflict("Структура не готова")
     if split_id is not None:
-        row = get_split(db, user_id, split_id)
-        if row.dataset_id != dataset_id:
+        if split_status is None:
             raise NotFound("Разбиение не найдено")
-        if row.status != "ready":
+        if split_status != "ready":
             raise Conflict("Разбиение не готово")
-    profile = db.scalar(
-        select(DatasetProfile).where(
-            DatasetProfile.dataset_id == dataset_id, DatasetProfile.split_id == split_id
-        )
-    )
     if profile is None:
         raise NotFound("Снимок не найден")
     if profile.schema_version != 1:

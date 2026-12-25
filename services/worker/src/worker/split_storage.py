@@ -50,14 +50,15 @@ def describe_columns(df: pd.DataFrame) -> list[Column]:
 def _store(
     directory: Path, part: str, df: pd.DataFrame, columns: list[Column]
 ) -> pd.DataFrame:
-    if describe_columns(df) != columns:
+    # Схема train уже получена в prepare_files, отпечаток даст профиль.
+    if part != "train" and describe_columns(df) != columns:
         raise ValueError(f"{part}: состав или типы столбцов отличаются от train")
     path = directory / f"{part}.parquet"
     df.to_parquet(path, engine="pyarrow", index=False)
     restored = pd.read_parquet(path, engine="pyarrow")
-    if describe_columns(restored) != columns or frame_fingerprint(
-        restored
-    ) != frame_fingerprint(df):
+    if describe_columns(restored) != columns or (
+        part != "train" and frame_fingerprint(restored) != frame_fingerprint(df)
+    ):
         raise ValueError(f"{part}: данные изменились при записи в Parquet")
     return restored
 
@@ -101,6 +102,8 @@ def prepare_files(
             approved_labels=approved_labels,
             feature_availability=feature_availability,
         )
+        if facts.train is None or facts.train.fingerprint != frame_fingerprint(train):
+            raise ValueError("train: данные изменились при записи в Parquet")
         manifest = SplitFiles(
             train=Part(path=f"{prefix}/train.parquet", rows=len(train)),
             test=Part(path=f"{prefix}/test.parquet", rows=len(test)),
