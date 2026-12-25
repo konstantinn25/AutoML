@@ -9,6 +9,7 @@ from data_analysis.dataset_profile import ColumnProfile, DatasetProfile
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatResult
+from langchain_core.runnables import RunnableConfig
 from pydantic import PrivateAttr
 from server.agent.chat import append_user_message, extract_worker_payload
 from server.agent.graph import build_graph
@@ -80,7 +81,6 @@ def test_real_graph_from_dataset_to_worker_payload() -> None:
                 },
                 "submit",
             ),
-            AIMessage(content="Конфигурация готова"),
         ]
     )
 
@@ -101,24 +101,23 @@ def test_real_graph_from_dataset_to_worker_payload() -> None:
     assert payload.config["label"] == "label"
     assert payload.config["eval_metric"] == "roc_auc"
     assert payload.config["ignored_columns"] == ["id", "copy"]
-    assert second["messages"][-1].content == "Конфигурация готова"
+
+    # Успешный submit завершает ход.
+    # Последний message - ToolMessage с артефактом, второго вызова модели (резюме) нет.
+    last = second["messages"][-1]
+
+    assert isinstance(last, ToolMessage)
+    assert last.name == "submit_config"
+    assert last.artifact is not None
+    assert "Конфигурация проверена" in last.content
+    assert second["iterations"] == 1
+    assert len(llm._seen) == 5
 
     for seen in llm._seen:
         for message in seen:
             assert "private-value" not in str(message.content)
             if isinstance(message, ToolMessage):
                 assert message.artifact is None
-
-    # Компактное подтверждение доходит до модели; сам payload остаётся в артефакте.
-    submit_seen = [
-        message
-        for message in llm._seen[-1]
-        if isinstance(message, ToolMessage) and message.name == "submit_config"
-    ]
-
-    assert len(submit_seen) == 1
-    assert submit_seen[0].artifact is None
-    assert "Конфигурация проверена" in submit_seen[0].content
 
 
 def test_tool_contract_and_idempotency() -> None:
@@ -177,11 +176,14 @@ def test_tool_node_error_categories_and_artifact() -> None:
     tools = {tool.name: tool for tool in dataset_tools(facts_for_test())}
     node = make_tool_node(list(tools.values()))
 
+    config = RunnableConfig()
+
     fact_error = node(
         {
             "messages": [call("get_class_balance", {"target": "absent"}, "b")],
             "iterations": 0,
-        }
+        },
+        config,
     )["messages"][0]
 
     assert fact_error.tool_call_id == "b"
@@ -198,7 +200,8 @@ def test_tool_node_error_categories_and_artifact() -> None:
                 )
             ],
             "iterations": 0,
-        }
+        },
+        config,
     )["messages"][0]
 
     # Проверка метрик выполняется контрактом TrainingRequest: отказ валидации
@@ -212,11 +215,49 @@ def test_tool_node_error_categories_and_artifact() -> None:
                 call("submit_config", {"target": "label", "task_type": "binary"}, "s")
             ],
             "iterations": 0,
-        }
+        },
+        config,
     )["messages"][0]
 
     assert submitted.artifact is not None
     assert submitted.content.startswith("Конфигурация проверена")
+
+
+def test_tool_node_rejects_mixed_terminating_calls() -> None:
+    """Смешанный вызов submit с обычным тулом отклоняется без исполнения."""
+    tools = {tool.name: tool for tool in dataset_tools(facts_for_test())}
+    node = make_tool_node(list(tools.values()))
+
+    result = node(
+        {
+            "messages": [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"name": "submit_config", "args": {}, "id": "s"},
+                        {
+                            "name": "get_class_balance",
+                            "args": {"target": "label"},
+                            "id": "b",
+                        },
+                    ],
+                )
+            ],
+            "iterations": 0,
+        },
+        RunnableConfig(),
+    )
+
+    messages = result["messages"]
+
+    assert len(messages) == 2
+    assert {message.name for message in messages} == {
+        "submit_config",
+        "get_class_balance",
+    }
+    # Ошибочные ToolMessage без исполнения: валидный ответ баланса не появился.
+    assert all("единственным" in message.content for message in messages)
+    assert all(message.artifact is None for message in messages)
 
 
 def test_interrupt_mixed_calls_keeps_provider_history_valid() -> None:
