@@ -127,8 +127,9 @@ def prepare_facts(
     max_pair_columns: int | None = 20,
     missingness_max_rows: int | None = 4096,
 ) -> DatasetFacts:
-    """Выполняется worker после внешнего разбиения, вне графа."""
+    """Выполняется после подтверждения постановки задачи."""
     check_frame(train_df)
+
     if target not in train_df or problem_type not in {
         "binary",
         "multiclass",

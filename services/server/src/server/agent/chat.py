@@ -1,3 +1,6 @@
+"""Чистые функции обработки истории сообщений агента."""
+
+from automl_core.task_definition import TaskDefinition
 from automl_core.worker_payload import WorkerPayload
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 
@@ -77,4 +80,18 @@ def extract_worker_payload(messages: list[AnyMessage]) -> WorkerPayload | None:
             and message.artifact is not None
         ):
             return WorkerPayload.model_validate(message.artifact)
+
+    return None
+
+
+def extract_task_definition(messages: list[AnyMessage]) -> TaskDefinition | None:
+    """Возвращает последнюю проверенную постановку задачи вне контекста модели."""
+    for message in reversed(messages):
+        if (
+            isinstance(message, ToolMessage)
+            and message.name == "submit_task"
+            and message.artifact is not None
+        ):
+            return TaskDefinition.model_validate(message.artifact)
+
     return None
