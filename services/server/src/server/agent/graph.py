@@ -6,7 +6,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from server.agent.agent_node import make_agent_node
-from server.agent.router import route_after_agent
+from server.agent.agent_routers import route_after_agent, route_after_tools
 from server.agent.state import AgentState
 from server.agent.tool_node import make_tool_node
 
@@ -28,10 +28,13 @@ def build_graph(
     _ = builder.add_node("tools", make_tool_node(tools))
 
     _ = builder.add_edge(START, "agent")
-    _ = builder.add_edge("tools", "agent")
 
     _ = builder.add_conditional_edges(
         "agent", route_after_agent, {"tools": "tools", "__end__": END}
+    )
+
+    _ = builder.add_conditional_edges(
+        "tools", route_after_tools, {"agent": "agent", "__end__": END}
     )
 
     return builder.compile()

@@ -1,4 +1,4 @@
-"""Тулы чтения подготовленных фактов; DataFrame и полный профиль не попадают в LLM."""
+"""Тулы чтения подготовленных фактов и постановки задачи."""
 
 from collections.abc import Sequence
 
@@ -23,6 +23,7 @@ from server.agent.tools.dataset.get_missingness_pattern import (
 from server.agent.tools.dataset.profile_dataset import make_profile_dataset_tool
 from server.agent.tools.dataset.search_columns import make_search_columns_tool
 from server.agent.tools.dataset.submit_config import make_submit_config_tool
+from server.agent.tools.dataset.submit_task import make_submit_task_tool
 
 
 def dataset_tools(facts: DatasetFacts) -> Sequence[BaseTool]:
@@ -32,9 +33,12 @@ def dataset_tools(facts: DatasetFacts) -> Sequence[BaseTool]:
         make_profile_dataset_tool(facts),
         make_search_columns_tool(facts),
         make_get_capabilities_tool(facts),
+        make_submit_task_tool(facts),
     ]
+
     if facts.train is None:
         return basic
+
     return [
         *basic,
         make_get_column_statistics_tool(facts),

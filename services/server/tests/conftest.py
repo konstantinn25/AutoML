@@ -1,8 +1,9 @@
 from collections.abc import Callable
 from typing import Any, override
 
+import pandas as pd
 import pytest
-from automl_core.facts import DatasetFacts
+from automl_core.facts import DatasetFacts, prepare_facts
 from data_analysis.dataset_profile import ColumnProfile, DatasetProfile
 from fastapi import FastAPI
 from langchain_core.callbacks import CallbackManagerForLLMRun
@@ -30,6 +31,33 @@ def structure_facts_for_test() -> DatasetFacts:
     )
 
     return DatasetFacts(dataset_id=TEST_DATASET_ID, structure=profile)
+
+
+def train_facts_for_test(dataset_id: str = TEST_DATASET_ID) -> DatasetFacts:
+    """Факты с подготовленной обучающей частью: доступны терминальные submit-тулы."""
+    train = pd.DataFrame(
+        {
+            "id": range(80),
+            "label": [0, 1] * 40,
+            "feature": [float(value) for value in range(80)],
+        }
+    )
+
+    return prepare_facts(
+        dataset_id,
+        None,
+        train,
+        target="label",
+        problem_type="binary",
+        approved_labels=[0, 1],
+    )
+
+
+def train_dataset_store(dataset_id: str = TEST_DATASET_ID) -> InMemoryDatasetStore:
+    """Хранилище с единственным датасетом, у которого подготовлен train."""
+    store = InMemoryDatasetStore()
+    store.register(train_facts_for_test(dataset_id))
+    return store
 
 
 class ScriptedChatModel(BaseChatModel):
