@@ -1,3 +1,5 @@
+"""Интерфейс хранилища истории чата."""
+
 from typing import Protocol
 
 from langchain_core.messages import AnyMessage

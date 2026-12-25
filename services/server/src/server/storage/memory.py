@@ -1,3 +1,5 @@
+"""Хранилище истории чата в памяти процесса."""
+
 from langchain_core.messages import AnyMessage
 
 

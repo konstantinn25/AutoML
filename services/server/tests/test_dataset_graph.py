@@ -17,10 +17,10 @@ from server.agent.tool_node import make_tool_node
 from server.agent.tools.ask_user import ask_user
 from server.agent.tools.dataset import dataset_tools
 from server.main import create_app
-from server.settings import Settings
-from server.storage.datasets import InMemoryDatasetStore
+from server.service.container import build_container
+from server.storage.datasets import DatasetRecord, InMemoryDatasetStore
 
-from tests.conftest import ScriptedChatModel
+from tests.conftest import TEST_SETTINGS, ScriptedChatModel
 
 
 def facts_for_test() -> DatasetFacts:
@@ -299,13 +299,14 @@ def test_interrupt_mixed_calls_keeps_provider_history_valid() -> None:
     assert second["messages"][-1].content == "Понял"
 
 
-def test_api_dataset_binding_and_worker_config() -> None:
-    """API фиксирует датасет сессии, выдаёт payload только при успешном submit."""
+def test_api_session_binds_dataset_and_returns_payload(
+    auth_headers: dict[str, str],
+) -> None:
+    """Сессия привязана к датасету создателя; payload выдаётся в её ходе"""
     store = InMemoryDatasetStore()
     facts = facts_for_test()
-    store.register(facts)
-    other = facts.model_copy(update={"dataset_id": "other"})
-    store.register(other)
+
+    store.register(DatasetRecord(dataset_id="dataset1", owner_id="tester", facts=facts))
 
     llm = ScriptedChatModel(
         responses=[
@@ -314,30 +315,19 @@ def test_api_dataset_binding_and_worker_config() -> None:
         ]
     )
 
-    app = create_app(
-        settings=Settings(dataset_facts_path=None), llm=llm, datasets=store
-    )
+    app = create_app(build_container(TEST_SETTINGS, llm=llm, datasets=store))
 
     client = TestClient(app)
-    first = client.post(
+    session = client.post(
+        "/api/v1/datasets/dataset1/sessions", headers=auth_headers
+    ).json()
+
+    response = client.post(
         "/api/v1/chat",
-        json={"session_id": "s1", "message": "Собери", "dataset_id": "dataset1"},
+        json={"session_id": session["session_id"], "message": "Собери"},
+        headers=auth_headers,
     )
 
-    assert first.status_code == 200
-    assert first.json()["config"]["dataset_id"] == "dataset1"
-    assert first.json()["config"]["config"]["label"] == "label"
-
-    switch = client.post(
-        "/api/v1/chat",
-        json={"session_id": "s1", "message": "Смени", "dataset_id": "other"},
-    )
-
-    assert switch.status_code == 409
-
-    unknown = client.post(
-        "/api/v1/chat",
-        json={"session_id": "s2", "message": "Собери", "dataset_id": "absent"},
-    )
-
-    assert unknown.status_code == 404
+    assert response.status_code == 200
+    assert response.json()["config"]["dataset_id"] == "dataset1"
+    assert response.json()["config"]["config"]["label"] == "label"

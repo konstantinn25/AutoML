@@ -5,59 +5,32 @@
 
 - ``--data PATH``: структурный профиль строится из файла, train готовится
 вне графа после подтверждения постановки задачи тулом ``submit_task``;
-- --facts PATH: загружаются полностью подготовленные факты.
+- ``--facts PATH``: отладочный режим с полностью подготовленными фактами.
 """
 
 import argparse
+import asyncio
+from functools import partial
 from pathlib import Path
 
-from automl_core.facts import DatasetFacts, prepare_facts
+from automl_core.facts import DatasetFacts
 from automl_core.task_definition import TaskDefinition
-from data_analysis.archive_io import read_csv_table
-from data_analysis.dataset_analysis import profile_dataset
-from pandas import DataFrame
-from typeguard import check_type
 
-from server.agent.chat import (
-    append_user_message,
-    extract_reply,
-    extract_task_definition,
-    extract_worker_payload,
-)
-from server.agent.graph import build_graph
 from server.agent.llm import create_llm
-from server.agent.state import AgentState
-from server.agent.tool_events import (
-    ToolUsageEvent,
-    build_tool_usage_text,
-)
-from server.agent.tools.dataset import dataset_tools
+from server.agent.tool_events import ToolUsageEvent, build_tool_usage_text
+from server.service.dialog import DialogService
+from server.service.errors import DialogError, RawDataMissingError
+from server.service.graphs import GraphRegistry
+from server.service.prepare import prepare_facts_from_raw
+from server.service.registration import register_raw_dataset
 from server.settings import Settings
+from server.storage.datasets import DatasetRecord, InMemoryDatasetStore
 from server.storage.memory import InMemoryChatStore
+from server.storage.sessions import InMemorySessionStore, SessionRecord
 
-_SESSION_ID = "cli-session"
+_CLI_USER_ID = "cli-user"
 _EXIT_COMMANDS = frozenset({"exit", "quit", "выход"})
 _CONFIRM_WORDS = frozenset({"y", "yes", "д", "да"})
-
-
-def prepare_facts_from_task(
-    dataset_id: str,
-    current_facts: DatasetFacts,
-    df: DataFrame,
-    task: TaskDefinition,
-) -> DatasetFacts:
-    """Готовит полные факты по подтверждённой постановке; вне графа агента.
-
-    Упрощение отладочного CLI: вся загруженная таблица считается train,
-    разбиение остаётся за worker в целевой архитектуре.
-    """
-    return prepare_facts(
-        dataset_id,
-        current_facts.structure,
-        df,
-        target=task.target,
-        problem_type=task.problem_type,
-    )
 
 
 def _parse_args() -> argparse.Namespace:
@@ -88,23 +61,38 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def run_chat() -> None:
-    """Запускает интерактивный диалог с агентом в терминале."""
-    args = _parse_args()
-    settings = Settings()
+def _register_debug_facts(datasets: InMemoryDatasetStore, path: Path) -> DatasetRecord:
+    """Регистрирует готовые факты без исходной таблицы; отладочный режим CLI."""
+    facts = DatasetFacts.model_validate_json(path.read_text(encoding="utf-8"))
+    record = DatasetRecord(
+        dataset_id=facts.dataset_id,
+        owner_id=_CLI_USER_ID,
+        facts=facts,
+    )
+
+    datasets.register(record)
+    return record
+
+
+def build_dialog(
+    args: argparse.Namespace,
+    settings: Settings,
+) -> tuple[DialogService, SessionRecord]:
+    """Собирает общий цикл диалога и стартовую сессию владельца CLI."""
+    llm = create_llm(settings)
+    datasets = InMemoryDatasetStore()
 
     if args.data is not None:
-        dataset_id = args.dataset_id or args.data.stem
-        df = read_csv_table(args.data, sep=args.sep, encoding=args.encoding)
-
-        facts = DatasetFacts(
-            dataset_id=dataset_id,
-            structure=profile_dataset(
-                df, scope="structure", dataset_version=dataset_id
-            ),
+        record = register_raw_dataset(
+            datasets,
+            args.data,
+            owner_id=_CLI_USER_ID,
+            dataset_id=args.dataset_id,
+            sep=args.sep,
+            encoding=args.encoding,
         )
 
-        print(f"CLI агента AutoML. Датасет: {dataset_id}.")
+        print(f"CLI агента AutoML. Датасет: {record.dataset_id}.")
         print("Train будет подготовлен после подтверждения задачи тулом submit_task.")
     else:
         if not settings.dataset_facts_path:
@@ -112,24 +100,26 @@ def run_chat() -> None:
                 "Нужен --data PATH или --facts PATH с подготовленными фактами."
             )
 
-        facts = DatasetFacts.model_validate_json(
-            Path(settings.dataset_facts_path).read_text(encoding="utf-8")
-        )
+        record = _register_debug_facts(datasets, Path(settings.dataset_facts_path))
 
-        dataset_id = facts.dataset_id
-        df = None
+        print(f"CLI агента AutoML. Датасет: {record.dataset_id}.")
 
-        print(f"CLI агента AutoML. Датасет: {facts.dataset_id}.")
-
-    llm = create_llm(settings)
-
-    graph = build_graph(
-        llm=llm,
-        max_iterations=settings.agent_max_iterations,
-        tools=dataset_tools(facts),
+    dialog = DialogService(
+        chats=InMemoryChatStore(),
+        sessions=InMemorySessionStore(),
+        datasets=datasets,
+        graphs=GraphRegistry(lambda: llm, settings.agent_max_iterations),
+        preparer=partial(prepare_facts_from_raw, sep=args.sep, encoding=args.encoding),
     )
 
-    store = InMemoryChatStore()
+    return dialog, dialog.start_session(_CLI_USER_ID, record.dataset_id)
+
+
+def run_chat() -> None:
+    """Запускает интерактивный диалог с агентом в терминале."""
+    args = _parse_args()
+    settings = Settings()
+    dialog, session = build_dialog(args, settings)
 
     print("Пустая строка или 'exit' - выход.\n")
 
@@ -143,68 +133,58 @@ def run_chat() -> None:
         if not text or text.lower() in _EXIT_COMMANDS:
             return
 
-        messages = append_user_message(store.load_history(_SESSION_ID), text)
+        result = asyncio.run(
+            dialog.run_turn(
+                session.session_id,
+                _CLI_USER_ID,
+                text,
+                on_tool_event=_print_tool_event,
+            )
+        )
 
-        initial: AgentState = {"messages": messages, "iterations": 0}
-        final_state: AgentState | None = None
+        prefix = "\nАгент (вопрос): " if result.awaiting_user else "\nАгент: "
+        print(f"{prefix}{result.reply}\n")
 
-        for mode, payload in graph.stream(initial, stream_mode=["values", "custom"]):
-            if mode == "custom" and isinstance(payload, dict):
-                if payload.get("type") == "tool_usage":
-                    tool_event = ToolUsageEvent.model_validate(payload)
-                    print(build_tool_usage_text(tool_event))
+        if result.task is not None:
+            session = _resolve_confirmation(dialog, session, result.task)
 
-            elif mode == "values":
-                final_state = check_type(payload, AgentState)
-
-        assert final_state is not None
-        state = final_state
-
-        store.save(_SESSION_ID, state["messages"])
-
-        new_messages = state["messages"][len(messages) :]
-        config = extract_worker_payload(new_messages)
-        task = extract_task_definition(new_messages)
-
-        reply, awaiting_user = extract_reply(state["messages"][-1])
-
-        if not reply:
-            reply = "(агент вернул пустой ответ)"
-
-        prefix = "\nАгент (вопрос): " if awaiting_user else "\nАгент: "
-
-        print(f"{prefix}{reply}\n")
-
-        if task is not None and facts.train is None:
-            if df is None:
-                raise SystemExit("Таблица не загружена.")
-
-            if _ask_confirmation(task):
-                facts = prepare_facts_from_task(
-                    dataset_id,
-                    facts,
-                    df,
-                    task,
-                )
-
-                graph = build_graph(
-                    llm=llm,
-                    max_iterations=settings.agent_max_iterations,
-                    tools=dataset_tools(facts),
-                )
-
-                assert facts.train is not None
-
-                print("Train подготовлен.")
-                print("Агенту доступны все инструменты.\n")
-            else:
-                print("Подтверждение не получено: подготовка train не запускалась.\n")
-
-        if config is not None:
-            print()
+        if result.config is not None:
             print("=== Итоговая конфигурация AutoGluon ===")
-            print(config.model_dump_json(indent=2))
+            print(result.config.model_dump_json(indent=2))
             print("========================================")
+
+
+async def _print_tool_event(event: ToolUsageEvent) -> None:
+    """Печатает событие тула в момент его исполнения, а не в конце хода."""
+    print(build_tool_usage_text(event), flush=True)
+
+
+def _resolve_confirmation(
+    dialog: DialogService,
+    session: SessionRecord,
+    task: TaskDefinition,
+) -> SessionRecord:
+    """При ожидании подтверждения готовит train; возвращает актуальную сессию."""
+    session = dialog.get_session(session.session_id, _CLI_USER_ID)
+
+    if session.status != "awaiting_confirmation":
+        return session
+
+    if not _ask_confirmation(task):
+        print("Подтверждение не получено: подготовка train не запускалась.\n")
+        return session
+
+    try:
+        updated = asyncio.run(dialog.confirm_task(session.session_id, _CLI_USER_ID))
+    except RawDataMissingError:
+        raise SystemExit("Таблица не загружена.") from None
+    except DialogError as error:
+        print(f"Train не подготовлен: {error}\n")
+        return session
+
+    print("Train подготовлен.")
+    print("Агенту доступны все инструменты.\n")
+    return updated
 
 
 def is_confirmed(answer: str) -> bool:

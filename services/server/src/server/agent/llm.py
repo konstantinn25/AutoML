@@ -1,3 +1,5 @@
+"""Фабрика чат-модели из настроек приложения."""
+
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 
@@ -5,7 +7,7 @@ from server.settings import Settings
 
 
 def create_llm(settings: Settings) -> BaseChatModel:
-    """Создаёт чат-модель по строке из настроек"""
+    """Создаёт чат-модель по строке из настроек."""
 
     if settings.llm_model is None:
         raise KeyError('Отсутствует переменная среды "AUTOML_LLM_MODEL"')

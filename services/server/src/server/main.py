@@ -1,78 +1,86 @@
-"""Фабрика сервера; реальная LLM создаётся при запуске приложения."""
+"""Фабрика сервера; модель и графы создаются лениво, при первом диалоге."""
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from pathlib import Path
+import importlib.metadata
 
-from automl_core.facts import DatasetFacts
 from fastapi import FastAPI
-from langchain_core.language_models.chat_models import BaseChatModel
-from langgraph.graph.state import CompiledStateGraph
+from pydantic import BaseModel, Field
 
-from server.agent.graph import build_graph
-from server.agent.llm import create_llm
-from server.agent.state import AgentState
-from server.agent.tools.dataset import dataset_tools
+from server.api.auth import router as auth_router
 from server.api.chat import router as chat_router
+from server.api.errors import install_dialog_error_handlers
+from server.api.sessions import router as sessions_router
+from server.service.container import AppContainer, build_container
 from server.settings import Settings
-from server.storage.datasets import InMemoryDatasetStore
-from server.storage.interface import ChatStore
-from server.storage.memory import InMemoryChatStore
+
+_SERVICE_DESCRIPTION = (
+    "Сервис автоматической конфигурации ML-пайплайнов "
+    "на основе запросов на естественном языке"
+)
+
+
+class ServiceInfo(BaseModel):
+    """Краткое описание сервиса."""
+
+    name: str = Field(description="Название сервиса")
+    version: str = Field(description="Версия сервиса")
+    description: str = Field(description="Назначение сервиса")
+
+
+def _service_version() -> str:
+    """Возвращает версию пакета сервиса или 'unknown', если метаданные недоступны"""
+    try:
+        return importlib.metadata.version("server")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def _validate_auth_settings(settings: Settings) -> None:
+    """Проверяет наличие обязательных настроек JWT-аутентификации"""
+    missing = [
+        env_name
+        for env_name, value in (
+            ("AUTOML_JWT_SECRET", settings.jwt_secret),
+            ("AUTOML_AUTH_USERNAME", settings.auth_username),
+            ("AUTOML_AUTH_PASSWORD", settings.auth_password),
+        )
+        if value is None
+    ]
+
+    if missing:
+        raise KeyError(f"Отсутствуют переменные среды: {', '.join(missing)}")
 
 
 def create_app(
+    container: AppContainer | None = None,
     settings: Settings | None = None,
-    llm: BaseChatModel | None = None,
-    store: ChatStore | None = None,
-    datasets: InMemoryDatasetStore | None = None,
 ) -> FastAPI:
-    """Создаёт API с изолированным хранилищем фактов и истории.
+    """Собирает API с единым контейнером зависимостей."""
+    container = container or build_container(settings or Settings())
 
-    Факты загружаются до цикла и неизменны, поэтому для каждого
-    зарегистрированного датасета граф собирается один раз со своим набором тулов.
-    """
-    settings = settings or Settings()
-    datasets = datasets or InMemoryDatasetStore()
+    _validate_auth_settings(container.settings)
 
-    if settings.dataset_facts_path:
-        datasets.register(
-            DatasetFacts.model_validate_json(
-                Path(settings.dataset_facts_path).read_text(encoding="utf-8")
-            )
-        )
+    app = FastAPI(title="AutoML Server")
+    app.state.container = container
 
-    def graphs_for() -> dict[
-        str, CompiledStateGraph[AgentState, None, AgentState, AgentState]
-    ]:
-        model = llm or create_llm(settings)
-        return {
-            facts.dataset_id: build_graph(
-                model,
-                settings.agent_max_iterations,
-                tools=dataset_tools(facts),
-            )
-            for facts in datasets.all()
-        }
+    install_dialog_error_handlers(app)
 
-    @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # Модель по настройкам создаётся при старте, когда загружен .env.
-        app.state.graphs = graphs_for()
-        yield
-
-    app = FastAPI(title="AutoML Server", lifespan=lifespan)
-    if llm is not None:
-        # Внедрённая модель (тесты): графы собираются сразу, lifespan не активируется.
-        app.state.graphs = graphs_for()
-
-    app.state.store = store or InMemoryChatStore()
-    app.state.datasets = datasets
-    app.state.session_datasets = {}
+    app.include_router(auth_router, prefix="/api/v1")
+    app.include_router(sessions_router, prefix="/api/v1")
     app.include_router(chat_router, prefix="/api/v1")
 
-    @app.get("/healthz")
-    async def healthz() -> dict[str, str]:
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        """Проверка доступности сервиса"""
         return {"status": "ok"}
+
+    @app.get("/info", response_model=ServiceInfo)
+    async def info() -> ServiceInfo:
+        """Краткое описание сервиса"""
+        return ServiceInfo(
+            name=app.title,
+            version=_service_version(),
+            description=_SERVICE_DESCRIPTION,
+        )
 
     return app
 
