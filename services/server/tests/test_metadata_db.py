@@ -628,6 +628,8 @@ def test_real_autogluon_roundtrip(
 ) -> None:
     """Обучает маленький Predictor, повторно открывает каталог из БД и сохраняет прогноз."""
     from autogluon.tabular import TabularPredictor
+    from automl_db.schemas import ForwardRequest
+    from worker.prediction import predict_one
     from worker.split_storage import resolve_key
 
     monkeypatch.chdir(tmp_path)
@@ -694,7 +696,8 @@ def test_real_autogluon_roundtrip(
     assert run_training_job(factory, tmp_path, job) is None
 
     with factory() as db:
-        location = training.get_model(db, user, model_id).model_path
+        published = training.get_model(db, user, model_id)
+        location = published.model_path
 
     assert location == f"models/{job}/predictor"
     loaded = TabularPredictor.load(str(resolve_key(tmp_path, location)))
@@ -706,15 +709,20 @@ def test_real_autogluon_roundtrip(
     else:
         score = float((predictions == test["target"]).mean())
     prediction = predictions.iloc[0].item()
-
+    forward_request = ForwardRequest(
+        model_id=model_id,
+        features={"a": int(test["a"].iloc[0]), "z": int(test["z"].iloc[0])},
+        return_probabilities=not regression,
+    )
+    result = predict_one(tmp_path, published, forward_request)
+    assert result.prediction == prediction
     with factory.begin() as db:
-        history.record_prediction(
-            db, user, model_id, PredictionResult(prediction=prediction)
-        )
+        history.record_prediction(db, user, model_id, result)
 
     with factory() as db:
         page = history.list_history(db, user, HistoryQuery())
         assert len(page.items) == 1 and page.items[0].prediction == prediction
+        assert page.items[0].probabilities == result.probabilities
         assert training.get_job(db, user, job).status == "completed"
         _, metrics, stored = training.get_results(db, user, job)
         by_name = {m.metric_name: m for m in metrics}
@@ -1533,3 +1541,75 @@ def test_training_partial_leaderboard(
         assert stored.report["leaderboard"] == [{"model": "RF", "score_test": 0.25}]
     convert.assert_called_once()
     assert table["score_test"].tolist() == [-0.25]
+
+
+def test_forward_owner(
+    engine: Engine,
+    factory: sessionmaker[Session],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Только успешный прогноз владельца попадает в его историю."""
+    from unittest.mock import MagicMock
+
+    from celery import exceptions
+    from server.api import forward
+
+    owner = _user(factory, "forecast")
+    other = _user(factory, "outsider")
+    model_id = _finish(factory, tmp_path, _job(factory, tmp_path, owner, "forecast"))
+    body = {
+        "model_id": model_id,
+        "features": {"z": 6, "a": 3},
+        "return_probabilities": True,
+    }
+    broker = MagicMock()
+    monkeypatch.setattr(forward, "create_celery_client", lambda: broker)
+    with _client(engine) as client:
+        assert (
+            client.post("/forward", json=body, headers=_auth(other)).status_code == 404
+        )
+        broker.send_task.assert_not_called()
+        result = broker.send_task.return_value.get
+        prediction = {
+            "prediction": 1,
+            "probabilities": [
+                {"label": 0, "probability": 0.1},
+                {"label": 1, "probability": 0.9},
+            ],
+        }
+        result.side_effect = [
+            exceptions.TimeoutError(),
+            {"error": "invalid_features"},
+            {"error": "not_found"},
+            prediction,
+        ]
+        for code in (504, 422, 404):
+            assert (
+                client.post("/forward", json=body, headers=_auth(owner)).status_code
+                == code
+            )
+        assert client.get("/history", headers=_auth(owner)).json()["total"] == 0
+        response = client.post("/forward", json=body, headers=_auth(owner))
+        assert response.status_code == 200
+        assert response.json() == {"model_id": model_id, **prediction}
+        page = client.get("/history", headers=_auth(owner)).json()
+        assert page["total"] == 1
+        item = page["items"][0]
+        assert item["model_id"] == model_id
+        assert item["probabilities"] == prediction["probabilities"]
+        assert item["prediction"] == 1
+        assert "features" not in item
+        assert client.get("/history", headers=_auth(other)).json()["total"] == 0
+
+
+def test_history_bounds(engine: Engine, factory: sessionmaker[Session]) -> None:
+    """Слишком большие числа отклоняются до выполнения запроса истории."""
+    headers = _auth(_user(factory, "bounds"))
+    with _client(engine) as client:
+        for field in ("offset", "model_id"):
+            valid = client.get("/history", params={field: 2**63 - 1}, headers=headers)
+            assert valid.status_code == 200
+            assert valid.json()["items"] == []
+            response = client.get("/history", params={field: 2**63}, headers=headers)
+            assert response.status_code == 422

@@ -227,7 +227,9 @@ class HistoryEntry(PredictionResult):
 class HistoryQuery(Contract):
     """Фильтры и пагинация с полуоткрытым интервалом."""
 
-    model_id: int | None = Field(None, gt=0, description="Ограничить моделью")
+    model_id: int | None = Field(
+        None, gt=0, le=2**63 - 1, description="Ограничить моделью"
+    )
     date_from: AwareDatetime | None = Field(
         None, description="Начало включительно с часовым поясом"
     )
@@ -235,7 +237,7 @@ class HistoryQuery(Contract):
         None, description="Конец исключительно с часовым поясом"
     )
     limit: int = Field(20, ge=1, le=100, description="Размер страницы")
-    offset: int = Field(0, ge=0, description="Сколько записей пропустить")
+    offset: int = Field(0, ge=0, le=2**63 - 1, description="Сколько записей пропустить")
 
     @model_validator(mode="after")
     def check_dates(self) -> Self:
@@ -278,4 +280,62 @@ class RegressionErrors(Contract):
     median_absolute_error: float = Field(ge=0, description="Медиана абсолютной ошибки")
     p90_absolute_error: float = Field(
         ge=0, description="90-й процентиль абсолютной ошибки"
+    )
+
+
+class InvalidFeatureSchema(ValueError):
+    """Сохранённая схема не задаёт однозначный набор признаков."""
+
+
+class ForwardRequest(Contract):
+    """Запрос предсказания по одной строке с динамическими именами признаков."""
+
+    model_config = ConfigDict(strict=True)
+
+    model_id: int = Field(gt=0, le=2**63 - 1, description="Номер опубликованной модели")
+    features: dict[Annotated[str, Field(min_length=1)], Scalar] = Field(
+        min_length=1, description="Значения входных признаков одной строки"
+    )
+    return_probabilities: bool = Field(False, description="Вернуть вероятности классов")
+
+    def ordered_features(self, schema: list[Column]) -> dict[str, Scalar]:
+        """Проверяет набор полей и возвращает значения в порядке обучения."""
+        names = [column.name for column in schema]
+        if not names:
+            raise InvalidFeatureSchema("В сохранённой схеме нет признаков.")
+        if len(set(names)) != len(names):
+            raise InvalidFeatureSchema(
+                "Сохранённая схема содержит повторяющиеся имена признаков."
+            )
+        missing = [name for name in names if name not in self.features]
+        extra = self.features.keys() - names
+        if missing or extra:
+            details = []
+            if missing:
+                details.append("Отсутствуют признаки: " + ", ".join(missing))
+            if extra:
+                details.append("Лишние признаки: " + ", ".join(sorted(extra)))
+            raise ValueError(". ".join(details))
+        return {name: self.features[name] for name in names}
+
+
+class ForwardResponse(PredictionResult):
+    """Предсказание опубликованной модели без служебных данных истории."""
+
+    model_id: int = Field(gt=0, le=2**63 - 1, description="Номер использованной модели")
+
+
+class PredictionMessage(Contract):
+    """Сообщение для worker с проверенным сервером владельцем."""
+
+    model_config = ConfigDict(strict=True)
+    user_id: int = Field(gt=0, le=2**63 - 1, description="Владелец модели из JWT")
+    request: ForwardRequest = Field(description="Одна строка для прогноза")
+
+
+class PredictionFailure(Contract):
+    """Ожидаемая ошибка без внутренних данных и содержимого запроса."""
+
+    error: Literal["not_found", "invalid_features"] = Field(
+        description="Причина отказа"
     )

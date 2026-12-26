@@ -77,3 +77,23 @@ uv run --locked --all-packages python examples/check_async_training.py --case ah
 ```
 
 При успешном запуске на реальных данных в `result.json` сохраняются способ выполнения (`execution: celery`), идентификатор задачи (`celery_task_id`) и статус задания (`status: completed`).
+
+## Предсказания
+
+Очередь `automl.prediction` обслуживает отдельный процесс Celery. Благодаря этому запросы на предсказание не ждут завершения обучения в очереди `automl.training`. Оба процесса используют общие настройки PostgreSQL и Redis и один каталог `AUTOML_STORAGE_ROOT` с доверенными моделями.
+
+```bash
+uv run --locked --all-packages celery -A worker.celery_app:app worker \
+    --pool=solo --concurrency=1 -Q automl.prediction \
+    --hostname='prediction@%h' --loglevel=INFO
+```
+
+В журнале запуска отображаются очередь `automl.prediction`, задача `automl.predict` и сообщение `ready`. Список активных очередей доступен через Celery.
+
+```bash
+uv run --locked --all-packages celery -A worker.celery_app:app inspect active_queues --timeout=5
+```
+
+Worker проверяет доступ к модели и восстанавливает порядок и типы признаков. Сервер сохраняет успешный прогноз в истории пользователя.
+
+Скрипт `examples/check_prediction_queue.py` сравнивает ответ временного worker с прямым вызовом модели. [Сквозная проверка API](../../docs/prediction_api.md) также охватывает чтение и очистку истории.
