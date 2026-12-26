@@ -8,7 +8,14 @@ from typing import Any
 
 import pandas as pd
 from automl_db import training
-from automl_db.schemas import FinishedTraining, Metric, SplitSpec, TrainingInput
+from automl_db.schemas import (
+    ClassificationErrors,
+    FinishedTraining,
+    Metric,
+    RegressionErrors,
+    SplitSpec,
+    TrainingInput,
+)
 from data_analysis.analysis_utils import real_numeric
 from pydantic import JsonValue
 from sqlalchemy.orm import Session, sessionmaker
@@ -68,6 +75,35 @@ def prepare_model_path(root: Path, job_id: int) -> tuple[str, Path]:
     directory = models / str(job_id)
     directory.mkdir(parents=True, exist_ok=False)
     return f"models/{job_id}/predictor", directory / "predictor"
+
+
+def summarize_errors(
+    actual: pd.Series, predicted: pd.Series, *, regression: bool
+) -> ClassificationErrors | RegressionErrors:
+    """Сравнивает прогнозы в порядке строк test, без выравнивания по индексу."""
+    rows = len(actual)
+    if (
+        not rows
+        or rows != len(predicted)
+        or actual.isna().any()
+        or predicted.isna().any()
+    ):
+        raise ValueError("Для каждой строки test нужны таргет и прогноз.")
+    if regression:
+        residuals = pd.Series(
+            predicted.to_numpy(dtype=float) - actual.to_numpy(dtype=float)
+        )
+        absolute = residuals.abs()
+        return RegressionErrors(
+            rows=rows,
+            bias=float(residuals.mean()),
+            median_absolute_error=float(absolute.median()),
+            p90_absolute_error=float(absolute.quantile(0.9)),
+        )
+    incorrect = int((predicted.to_numpy() != actual.to_numpy()).sum())
+    return ClassificationErrors(
+        rows=rows, incorrect=incorrect, error_rate=incorrect / rows
+    )
 
 
 def build_training_report(
@@ -167,7 +203,14 @@ def run_training_job(
                     )
             evaluation["leaderboard"] = table
 
+        target = inputs.spec.target
+        analysis = summarize_errors(
+            test[target],
+            predictor.predict(test.drop(columns=[target])),
+            regression=inputs.spec.problem_type == "regression",
+        )
         result = _build_result(inputs, key, evaluation)
+        result.report["error_analysis"] = analysis.model_dump(mode="json")
 
         reason = "Не удалось сохранить результаты обучения в базе данных."
         with factory.begin() as db:
