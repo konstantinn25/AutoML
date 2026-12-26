@@ -152,7 +152,10 @@ def read_history(
     return history.list_history(db, owner, filters)
 
 
-@router.delete("/history")
+@router.delete(
+    "/history",
+    responses={422: {"description": "Очистка истории не принимает параметры запроса"}},
+)
 def clear_history(request: Request, owner: Owner, db: Db) -> Deleted:
     """Очищает все прогнозы только текущего пользователя."""
     if request.query_params:

@@ -1,5 +1,6 @@
 """Сквозная проверка API обучения с настоящими PostgreSQL, Redis и worker."""
 
+import argparse
 import secrets
 import socket
 import time
@@ -15,10 +16,12 @@ from uuid import uuid4
 import httpx
 import jwt
 import uvicorn
+from automl_core.training_queue import PREDICTION_TASK
 from check_async_training import isolated_worker, prepare, queue_client
 from check_training import isolated_db
 from fastapi import FastAPI
 from pydantic import SecretStr
+from server.api import forward
 from server.api import training as routes
 from server.api.database import StorageSettings
 from server.main import create_app
@@ -47,7 +50,7 @@ def serve(app: FastAPI) -> Iterator[str]:
                 raise RuntimeError("Uvicorn не остановился")
 
 
-def check(client: httpx.Client, cid: int) -> None:
+def check(client: httpx.Client, cid: int) -> int:
     """Запускает обучение и сопоставляет ответы четырёх маршрутов."""
     if client.get("/models").raise_for_status().json() != []:
         raise RuntimeError("В новой схеме уже есть модели")
@@ -110,10 +113,72 @@ def check(client: httpx.Client, cid: int) -> None:
     print(
         f"OK: 4 маршрута, job_id={job}, model_id={data['model_id']}, метрик=2, моделей=1"
     )
+    return int(data["model_id"])
+
+
+def check_forward(client: httpx.Client, model_id: int) -> None:
+    """Сверяет прогнозы и историю, включая отказ при неполном запросе."""
+    body = {"model_id": model_id, "features": {"a": 3, "z": 6}}
+    plain = client.post("/forward", json=body).raise_for_status().json()
+    if set(plain) != {"prediction", "model_id"} or plain["model_id"] != model_id:
+        raise RuntimeError("Неверный формат прогноза")
+    full = (
+        client.post("/forward", json={**body, "return_probabilities": True})
+        .raise_for_status()
+        .json()
+    )
+    if full["prediction"] != plain["prediction"] or len(full["probabilities"]) != 2:
+        raise RuntimeError("Неверные вероятности")
+    invalid = client.post("/forward", json={"model_id": model_id, "features": {"a": 3}})
+    if invalid.status_code != 422:
+        raise RuntimeError("Ожидался отказ при отсутствии признака")
+    page = (
+        client.get("/history", params={"model_id": model_id}).raise_for_status().json()
+    )
+    if page["total"] != 2 or len(page["items"]) != 2:
+        raise RuntimeError("Неверное количество записей истории")
+    for item, expected in zip(page["items"], [full, plain], strict=True):
+        if (
+            item["model_id"] != model_id
+            or item["prediction"] != expected["prediction"]
+            or item["probabilities"] != expected.get("probabilities")
+            or "features" in item
+        ):
+            raise RuntimeError("История не соответствует ответам")
+    print(f"OK: POST /forward 200, 200, 422, model_id={model_id}, записей истории=2")
+
+
+def check_history(client: httpx.Client, model_id: int) -> None:
+    """Проверяет страницы и очистку истории временного пользователя в automl_test."""
+    ids = []
+    for offset in (0, 1):
+        params = {"model_id": model_id, "limit": 1, "offset": offset}
+        page = client.get("/history", params=params).raise_for_status().json()
+        if page["total"] != 2 or len(page["items"]) != 1:
+            raise RuntimeError("Неверная пагинация истории")
+        ids.append(page["items"][0]["id"])
+    if ids[0] <= ids[1]:
+        raise RuntimeError("Нарушен порядок прогнозов на страницах истории")
+    for count in (2, 0):
+        removed = client.delete("/history").raise_for_status().json()
+        if removed["deleted_count"] != count:
+            raise RuntimeError("Неверное количество удалённых прогнозов")
+    page = client.get("/history").raise_for_status().json()
+    if page["total"] or page["items"]:
+        raise RuntimeError("История не очищена")
+    models = client.get("/models").raise_for_status().json()
+    if not any(model["model_id"] == model_id for model in models):
+        raise RuntimeError("После очистки истории пропала модель")
+    print("OK: GET /history, DELETE /history, удалено 2, повторно 0, модель доступна")
 
 
 def main() -> None:
     """Проверяет API во временном окружении без изменения обычной очереди."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--forward", action="store_true", help="Проверить прогноз и его историю"
+    )
+    args = parser.parse_args()
     with isolated_db() as factory, TemporaryDirectory() as directory:
         root = Path(directory).resolve()
         user, cid = prepare(factory, root)
@@ -139,11 +204,22 @@ def main() -> None:
             httpx.Client(
                 base_url=url,
                 trust_env=False,
-                timeout=15,
+                timeout=45,
                 headers={"Authorization": f"Bearer {token}"},
             ) as client,
         ):
-            check(client, cid)
+            model_id = check(client, cid)
+            if args.forward:
+                with (
+                    isolated_worker(factory, root) as prediction_queue,
+                    patch.object(
+                        forward,
+                        "create_celery_client",
+                        new=lambda: queue_client(prediction_queue, PREDICTION_TASK),
+                    ),
+                ):
+                    check_forward(client, model_id)
+                    check_history(client, model_id)
 
 
 if __name__ == "__main__":
