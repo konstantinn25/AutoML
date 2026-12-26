@@ -49,10 +49,22 @@ uv run --locked --all-packages pytest -m integration packages services -q
 Используй логин владельца и ID уже зарегистрированного датасета с готовым профилем. Команда создаёт разбиение в БД и сохраняет файлы в общем томе.
 
 ```powershell
-uv run --locked --all-packages python examples/split_examples.py SD-04 "<login>" "<dataset_id>"
+uv run --locked --all-packages python -m examples.split_examples SD-04 "<login>" "<dataset_id>"
 ```
 
-Поддерживаются SD-04, AH-02, DIA-01 и OL-01. Правила этих четырёх сценариев находятся в примере. Для OL-01 worker читает несколько таблиц из ZIP через `worker.olist.read_orders` и формирует одну строку на заказ до разбиения.
+Поддерживаются SD-04, AH-02, DIA-01 и OL-01. Правила этих четырёх сценариев находятся в примере. Для OL-01 сначала подготовьте одну таблицу из исходного ZIP. Существующий CSV не перезаписывается.
+
+```powershell
+uv run --locked --all-packages python -m examples.olist archive.zip orders.csv
+```
+
+Загрузите orders.csv как обычный CSV и дождитесь профилирования. Для команды ниже укажите ID новой загрузки.
+
+```powershell
+uv run --locked --all-packages python -m examples.split_examples OL-01 "<login>" "<dataset_id>"
+```
+
+Пример отдельно сообщает, сколько заказов исключено до разбиения. Worker считает строки уже подготовленного CSV. Для общего числа исключений сложите оба значения. Ранее созданные задания с source=olist нужно создать заново для CSV. Сохранённые файлы выборок не меняются.
 
 Для запуска mypy в Windows укажи интерпретатор текущего окружения явно.
 

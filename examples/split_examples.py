@@ -6,7 +6,6 @@ from datetime import datetime
 from automl_db import chats, datasets
 from automl_db.session import DatabaseSettings, make_engine, session_factory
 from automl_db.split_plan import ByTime, Shuffle, SplitPlan
-from worker.olist import ACTUAL, PURCHASE
 from worker.prepare_split import run_split_job
 
 
@@ -62,7 +61,6 @@ def scenario(code: str, member: str | None = None) -> SplitPlan:
         )
     if code == "OL-01" and member is None:
         return SplitPlan(
-            source="olist",
             target="late_delivery",
             problem_type="binary",
             features=[
@@ -73,8 +71,8 @@ def scenario(code: str, member: str | None = None) -> SplitPlan:
                 "items_price_total",
             ],
             rule=ByTime(
-                time=PURCHASE,
-                known_at=ACTUAL,
+                time="order_purchase_timestamp",
+                known_at="order_delivered_customer_date",
                 validation_start=datetime(2018, 4, 1),
                 test_start=datetime(2018, 5, 26, 18, 18, 3),
             ),

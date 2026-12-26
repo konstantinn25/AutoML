@@ -1,5 +1,6 @@
 """Витрина OL-01 на момент оформления заказа."""
 
+import argparse
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
@@ -58,3 +59,28 @@ def read_orders(path: Path) -> tuple[pd.DataFrame, int]:
     customers = read("customers", ["customer_id", "customer_state"])
     items = read("order_items", ["order_id", "order_item_id", "price"])
     return order_table(orders, customers, items), len(orders)
+
+
+def prepare_csv(archive: Path, output: Path) -> tuple[int, int]:
+    """Сохраняет заказы с известным исходом и возвращает размеры до и после отбора."""
+    if output.suffix.lower() != ".csv":
+        raise ValueError("Укажите выходной файл CSV")
+    frame, count = read_orders(archive)
+    if frame.empty:
+        raise ValueError("Нет заказов с известным исходом")
+    frame.to_csv(output, index=False, mode="x", encoding="utf-8")
+    return count, len(frame)
+
+
+def main() -> None:
+    """Готовит вход для обычной загрузки одной таблицы."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    total, saved = prepare_csv(args.archive, args.output)
+    print(f"Заказов {total}, в CSV {saved}, исключено до разбиения {total - saved}")
+
+
+if __name__ == "__main__":
+    main()

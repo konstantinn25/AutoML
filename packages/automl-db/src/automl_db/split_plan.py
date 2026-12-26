@@ -58,7 +58,7 @@ class SplitPlan(Contract):
     problem_type: TaskType = Field(description="Тип задачи")
     features: list[Text] = Field(min_length=1, description="Доступные признаки")
     rule: Shuffle | ByTime = Field(discriminator="method", description="Разбиение")
-    source: Literal["table", "olist"] = Field(default="table", description="Вид входа")
+    source: Literal["table"] = Field(default="table", description="Вид входа")
     member: str | None = Field(default=None, min_length=1, description="CSV внутри ZIP")
     sep: str = Field(default=",", pattern=r"^[,;\t]$", description="Разделитель CSV")
     categorical: list[Text] = Field(default_factory=list, description="Коды категорий")
@@ -79,16 +79,6 @@ class SplitPlan(Contract):
             raise ValueError("Разделите предикторы, таргет и служебные колонки")
         if len(names) != len(self.features) or not set(self.categorical) <= names:
             raise ValueError("Проверьте список признаков и категорий")
-        if self.source == "olist" and not (
-            isinstance(rule, ByTime)
-            and rule.time == "order_purchase_timestamp"
-            and rule.known_at == "order_delivered_customer_date"
-            and rule.month is None
-            and self.target == "late_delivery"
-            and self.problem_type == "binary"
-            and self.member is None
-        ):
-            raise ValueError("Для Olist нужны даты покупки и появления метки")
         return self
 
     def spec(self) -> SplitSpec:

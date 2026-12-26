@@ -11,15 +11,12 @@ from automl_db.split_plan import SplitPlan
 from data_analysis.archive_io import read_csv_table
 from sqlalchemy.orm import Session, sessionmaker
 
-from worker.olist import read_orders
 from worker.split_storage import prepare_files, resolve_key
 from worker.splitting import split_table
 
 
 def read_source(path: Path, plan: SplitPlan) -> tuple[pd.DataFrame, int]:
-    """Читает согласованную таблицу или строит витрину из нескольких CSV."""
-    if plan.source == "olist":
-        return read_orders(path)
+    """Читает одну согласованную таблицу из CSV или ZIP."""
     frame = read_csv_table(
         path,
         member=plan.member,

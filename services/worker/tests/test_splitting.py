@@ -7,11 +7,11 @@ import pandas as pd
 import pytest
 from automl_db.split_plan import Shuffle, SplitPlan
 from pydantic import ValidationError
-from worker.olist import ACTUAL, PROMISED, PURCHASE, order_table
 from worker.prepare_split import read_source
 from worker.split_storage import prepare_files
 from worker.splitting import Parts, split_table
 
+from examples.olist import ACTUAL, PROMISED, PURCHASE, order_table, prepare_csv
 from examples.split_examples import scenario
 
 
@@ -203,12 +203,23 @@ def test_olist_zip(tmp_path: Path) -> None:
         for name, df in zip(names, _orders(), strict=True):
             archive.writestr(f"a/olist_{name}_dataset.csv", df.to_csv(index=False))
         archive.writestr("reviews.csv", "irrelevant")
-    frame, count = read_source(path, scenario("OL-01"))
-    assert count == 8 and len(frame) == 6
+    output = tmp_path / "orders.csv"
+    assert prepare_csv(path, output) == (8, 6)
+    with pytest.raises(FileExistsError):
+        prepare_csv(path, output)
+    plan = scenario("OL-01")
+    frame, count = read_source(output, plan)
+    assert count == 6
+    expected = _frames(split_table(order_table(*_orders()), plan))
+    actual = _frames(split_table(frame, plan))
+    for before, after in zip(expected, actual, strict=True):
+        pd.testing.assert_frame_equal(before, after, check_dtype=False)
+    with pytest.raises(ValidationError):
+        SplitPlan.model_validate({**plan.model_dump(), "source": "olist"})
     with ZipFile(path, "a") as archive:
         archive.writestr("b/olist_orders_dataset.csv", "duplicate")
     with pytest.raises(ValueError):
-        read_source(path, scenario("OL-01"))
+        prepare_csv(path, tmp_path / "bad.csv")
 
 
 @pytest.mark.integration
