@@ -3,9 +3,13 @@
 from typing import Annotated, Literal
 
 from data_analysis.dataset_profile import ScalarValue
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from automl_core.constants import ALLOWED_METRICS
+from automl_core.constants import (
+    ALLOWED_METRICS,
+    DEFAULT_METRICS,
+    SUPPORTED_MODEL_TYPES,
+)
 from automl_core.facts import TaskType
 
 CpuCount = Annotated[int, Field(ge=1)]
@@ -55,6 +59,23 @@ class TrainingRequest(BaseModel):
     return_leaderboard: bool | None = None
     return_feature_importance: bool | None = None
 
+    @field_validator("excluded_model_types")
+    @classmethod
+    def validate_excluded_model_types(cls, value: list[str] | None) -> list[str] | None:
+        """Проверяет коды исключаемых семейств моделей AutoGluon."""
+
+        if value is None:
+            return None
+
+        unknown = set(value) - SUPPORTED_MODEL_TYPES
+
+        if unknown:
+            raise ValueError(
+                "Неизвестные коды семейств моделей: " + ", ".join(sorted(unknown))
+            )
+
+        return value
+
     @model_validator(mode="after")
     def validate_metrics(self) -> "TrainingRequest":
         """Проверяет совместимость метрик с типом задачи и отсутствие повторов."""
@@ -75,13 +96,13 @@ class TrainingRequest(BaseModel):
         ):
             raise ValueError("Дополнительные метрики повторяются.")
 
-        if (
-            self.eval_metric is not None
-            and self.extra_metrics is not None
-            and self.eval_metric in self.extra_metrics
-        ):
-            raise ValueError(
-                f"Метрика {self.eval_metric!r} уже указана как дополнительная."
-            )
+        # Для регрессии AutoGluon выбирает RMSE, если метрика не задана.
+        primary = (
+            self.eval_metric
+            if self.eval_metric is not None
+            else DEFAULT_METRICS.get(self.task_type, "root_mean_squared_error")
+        )
+        if primary in (self.extra_metrics or []):
+            raise ValueError("Основная метрика повторяется в дополнительных метриках.")
 
         return self

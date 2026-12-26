@@ -39,7 +39,12 @@ def _execute_call(tools_by_name: dict[str, BaseTool], call: ToolCall) -> ToolMes
             if isinstance(result, WorkerPayload):
                 # Полный payload сохраняется вне контекста модели.
                 artifact = result.model_dump(mode="json")
-                observation = "Конфигурация проверена и сохранена."
+                observation = (
+                    "Конфигурация проверена и сохранена. Обучение ещё не запущено."
+                )
+                if result.warnings:
+                    items = "\n".join(f"- {warning}" for warning in result.warnings)
+                    observation += f"\nПредупреждения:\n{items}"
             else:
                 observation = str(result)
 
