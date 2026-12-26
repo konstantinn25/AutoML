@@ -124,3 +124,39 @@ def test_unclaimed_job_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
     assert pipeline.run_training_job(MagicMock(), Path(), 42) is None
     load.assert_not_called()
     fail.assert_not_called()
+
+
+def test_classification_errors() -> None:
+    """Сопоставление по порядку строк работает и для строковых меток."""
+    from worker.training_pipeline import summarize_errors
+
+    result = summarize_errors(
+        pd.Series(["a", "b", "c"], index=[8, 9, 10]),
+        pd.Series(["a", "c", "c"]),
+        regression=False,
+    )
+    assert result.kind == "classification"
+    assert result.incorrect == 1
+    assert result.error_rate == pytest.approx(1 / 3)
+
+
+def test_regression_errors() -> None:
+    """Смещение сохраняет знак, процентили считаются по модулю."""
+    from worker.training_pipeline import summarize_errors
+
+    result = summarize_errors(
+        pd.Series([10, 10, 10]), pd.Series([7, 10, 11]), regression=True
+    )
+    assert result.kind == "regression"
+    assert result.bias == pytest.approx(-2 / 3)
+    assert result.median_absolute_error == 1
+    assert result.p90_absolute_error == pytest.approx(2.6)
+
+
+@pytest.mark.parametrize("values", [[1], [1, None]])
+def test_incomplete_predictions(values: list[int | None]) -> None:
+    """Неполный набор прогнозов отклоняется."""
+    from worker.training_pipeline import summarize_errors
+
+    with pytest.raises(ValueError, match="прогноз"):
+        summarize_errors(pd.Series([1, 0]), pd.Series(values), regression=False)
