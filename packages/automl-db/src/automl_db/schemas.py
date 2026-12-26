@@ -258,3 +258,24 @@ class Deleted(Contract):
     """Итог очистки истории."""
 
     deleted_count: int = Field(ge=0, description="Число удалённых предсказаний")
+
+
+class ClassificationErrors(Contract):
+    """Ошибочные предсказания на тестовой выборке."""
+
+    kind: Literal["classification"] = "classification"
+    rows: int = Field(gt=0, description="Число наблюдений")
+    incorrect: int = Field(ge=0, description="Число неверных прогнозов")
+    error_rate: float = Field(ge=0, le=1, description="Доля неверных прогнозов")
+
+
+class RegressionErrors(Contract):
+    """Ошибки на тестовой выборке в единицах таргета."""
+
+    kind: Literal["regression"] = "regression"
+    rows: int = Field(gt=0, description="Число наблюдений")
+    bias: float = Field(description="Среднее значение прогноза минус факт")
+    median_absolute_error: float = Field(ge=0, description="Медиана абсолютной ошибки")
+    p90_absolute_error: float = Field(
+        ge=0, description="90-й процентиль абсолютной ошибки"
+    )
