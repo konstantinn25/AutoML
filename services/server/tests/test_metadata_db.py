@@ -14,7 +14,7 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
-from automl_core.facts import DatasetFacts
+from automl_core.facts import DatasetFacts, TaskType
 from automl_core.training_request import TrainingRequest
 from automl_db import chats, configurations, datasets, history, training
 from automl_db.errors import Conflict, NotFound
@@ -46,6 +46,7 @@ from worker.split_storage import (
     load_test_frame,
     prepare_files,
 )
+from worker.training_pipeline import run_training_job
 
 from tests.conftest import ScriptedChatModel
 
@@ -612,12 +613,18 @@ def test_failures_and_rollback(factory: sessionmaker[Session], tmp_path: Path) -
         assert training.get_job(db, user, job).status == "running"
 
 
+@pytest.mark.parametrize(
+    ("regression", "include_tables"), [(False, True), (False, False), (True, True)]
+)
 def test_real_autogluon_roundtrip(
-    factory: sessionmaker[Session], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    factory: sessionmaker[Session],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    regression: bool,
+    include_tables: bool,
 ) -> None:
     """Обучает маленький Predictor, повторно открывает каталог из БД и сохраняет прогноз."""
     from autogluon.tabular import TabularPredictor
-    from worker.automl_backend import train_model
     from worker.split_storage import resolve_key
 
     monkeypatch.chdir(tmp_path)
@@ -629,9 +636,14 @@ def test_real_autogluon_roundtrip(
             "target": [int((i % 9) + (i % 7) > 6) for i in range(180)],
         }
     )
+    if regression:
+        raw["target"] = raw["z"] * 2.5 + raw["a"] + raw["event_id"] % 3
+    task: TaskType = "regression" if regression else "binary"
+    primary = "root_mean_squared_error" if regression else "accuracy"
+    extra = "mean_absolute_error" if regression else "log_loss"
     spec = SplitSpec(
         target="target",
-        problem_type="binary",
+        problem_type=task,
         method="time",
         split_params={"test_start": 150, "val_start": 120},
     )
@@ -656,9 +668,12 @@ def test_real_autogluon_roundtrip(
     )
     request = TrainingRequest(
         target="target",
-        task_type="binary",
+        task_type=task,
         time_limit=25,
-        eval_metric="accuracy",
+        extra_metrics=[extra],
+        return_leaderboard=include_tables,
+        return_feature_importance=include_tables,
+        eval_metric=primary,
         num_cpus=1,
         num_gpus=0,
         excluded_columns=["event_id"],
@@ -670,47 +685,140 @@ def test_real_autogluon_roundtrip(
         cid = configurations.save_draft(db, user, chat.id, request)
         configurations.confirm_configuration(db, user, cid)
         job = training.create_job(db, user, cid, "once").job_id
-    with factory.begin() as db:
-        assert training.claim_job(db, job)
-        inputs = training.load_training_input(db, job)
-    train, tuning = load_fit_frames(tmp_path, inputs)
-    predictor = train_model(train, inputs.payload.config, tuning_data=tuning)
-    key = f"models/{job}/predictor"
-    predictor.clone(str(resolve_key(tmp_path, key)))
-    test = load_test_frame(tmp_path, inputs)
-    score = float(predictor.evaluate(test)["accuracy"])
-    columns = describe_columns(train.drop(columns=["event_id", "target"]))
-    with factory.begin() as db:
-        model_id = training.complete_job(
-            db,
-            job,
-            FinishedTraining(
-                name=predictor.model_best,
-                model_path=key,
-                feature_schema=columns,
-                metrics=[
-                    Metric(
-                        dataset_part="test",
-                        metric_name="accuracy",
-                        metric_value=score,
-                        is_primary=True,
-                    )
-                ],
-            ),
-        )
+
+    model_id = run_training_job(factory, tmp_path, job)
+    assert model_id is not None
+    assert run_training_job(factory, tmp_path, job) is None
+
     with factory() as db:
         location = training.get_model(db, user, model_id).model_path
+
+    assert location == f"models/{job}/predictor"
     loaded = TabularPredictor.load(str(resolve_key(tmp_path, location)))
-    prediction = loaded.predict(test[["z", "a"]].iloc[:1]).iloc[0].item()
+    test = raw.iloc[150:]
+    predictions = loaded.predict(test[["z", "a"]])
+    if regression:
+        errors = predictions - test["target"]
+        score = float((errors**2).mean() ** 0.5)
+    else:
+        score = float((predictions == test["target"]).mean())
+    prediction = predictions.iloc[0].item()
+
     with factory.begin() as db:
         history.record_prediction(
             db, user, model_id, PredictionResult(prediction=prediction)
         )
+
     with factory() as db:
         page = history.list_history(db, user, HistoryQuery())
         assert len(page.items) == 1 and page.items[0].prediction == prediction
         assert training.get_job(db, user, job).status == "completed"
-        assert training.get_results(db, user, job)[1][0].metric_value == score
+        _, metrics, stored = training.get_results(db, user, job)
+        by_name = {m.metric_name: m for m in metrics}
+        assert set(by_name) == {primary, extra}
+        assert by_name[primary].is_primary
+        assert by_name[primary].metric_value == pytest.approx(score)
+        assert not by_name[extra].is_primary
+        assert by_name[extra].metric_value >= 0
+        if regression:
+            assert by_name[extra].metric_value == pytest.approx(
+                float(errors.abs().mean())
+            )
+        assert stored.report is not None
+        assert "warnings" in stored.report
+        assert ("leaderboard" in stored.report) == include_tables
+        assert ("feature_importance" in stored.report) == include_tables
+        if include_tables:
+            assert stored.report["leaderboard"]
+            assert stored.report["feature_importance"]
+
+
+def test_training_directory_conflict(
+    factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Занятый каталог приводит к отказу без перезаписи файлов."""
+    user = _user(factory, "conflict")
+    job = _job(factory, tmp_path, user, "existing")
+    directory = tmp_path / "models" / str(job) / "predictor"
+    directory.mkdir(parents=True)
+    marker = directory / "marker.txt"
+    marker.write_text("original", encoding="utf-8")
+
+    with pytest.raises(FileExistsError):
+        run_training_job(factory, tmp_path, job)
+
+    assert marker.read_text(encoding="utf-8") == "original"
+    assert run_training_job(factory, tmp_path, job) is None
+    with factory() as db:
+        status = training.get_job(db, user, job)
+        assert status.status == "failed"
+        assert (
+            status.error_message
+            == "Каталог запуска уже существует. Перезапись запрещена."
+        )
+        assert training.list_models(db, user) == []
+
+
+def test_training_failure_message(
+    factory: sessionmaker[Session], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Технические подробности ошибки обучения не попадают в БД."""
+    from unittest.mock import Mock
+
+    from worker import training_pipeline
+
+    user = _user(factory, "failed_fit")
+    job = _job(factory, tmp_path, user, "bad_fit")
+    error = RuntimeError("private-row /private/data")
+    monkeypatch.setattr(training_pipeline, "train_model", Mock(side_effect=error))
+    with pytest.raises(RuntimeError) as caught:
+        run_training_job(factory, tmp_path, job)
+    assert caught.value is error
+    with factory() as db:
+        status = training.get_job(db, user, job)
+        assert status.status == "failed"
+        assert status.error_message == "Не удалось обучить модель AutoGluon."
+        assert status.finished_at is not None
+        assert training.list_models(db, user) == []
+
+
+def test_training_publication_rollback(
+    factory: sessionmaker[Session], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Сбой перед commit откатывает публикацию и сохраняет отказ отдельно."""
+    from unittest.mock import Mock
+
+    from worker import training_pipeline
+
+    user = _user(factory, "rollback_fit")
+    job = _job(factory, tmp_path, user, "rollback")
+    predictor = Mock(path=tmp_path / "models" / str(job) / "predictor")
+    monkeypatch.setattr(
+        training_pipeline,
+        "train_model",
+        Mock(return_value=predictor),
+    )
+    evaluation = {"model": "RF", "metric": "accuracy", "value": 0.75}
+    monkeypatch.setattr(
+        training_pipeline, "evaluate_predictor", Mock(return_value=evaluation)
+    )
+    complete = training.complete_job
+
+    def interrupt(db: Session, job_id: int, result: FinishedTraining) -> int:
+        complete(db, job_id, result)
+        raise RuntimeError("before commit")
+
+    monkeypatch.setattr(training, "complete_job", interrupt)
+    with pytest.raises(RuntimeError, match="before commit"):
+        run_training_job(factory, tmp_path, job)
+    with factory() as db:
+        status = training.get_job(db, user, job)
+        assert status.status == "failed"
+        assert (
+            status.error_message
+            == "Не удалось сохранить результаты обучения в базе данных."
+        )
+        assert training.list_models(db, user) == []
 
 
 def test_upload_dataset(
