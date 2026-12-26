@@ -5,6 +5,9 @@ description = "FastAPI-сервер AutoML-системы: API и цикл аг�
 requires-python = ">=3.12"
 dependencies = [
     "automl-core",
+    "automl-db",
+    "python-multipart>=0.0.37",
+    "pyjwt>=2.10,<3",
     "fastapi>=0.166.0",
     "langchain>=1.5.3",
     "langchain-openai>=1.8.8",
@@ -24,6 +27,9 @@ packages = ["src/server"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["integration: тесты на временной схеме PostgreSQL или с файловым вводом-выводом"]
+addopts = "-m 'not integration'"
 
 [tool.uv.sources]
 automl-core = { workspace = true }
+automl-db = { workspace = true }

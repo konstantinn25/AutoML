@@ -18,6 +18,7 @@ target-version = "py312"
 line-length = 88
 
 [tool.mypy]
+plugins = ["pydantic.mypy"]
 python_version = "3.12"
 python_executable = ".venv/bin/python"
 strict = true
@@ -47,3 +48,8 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+markers = ["integration: тесты на временной схеме PostgreSQL или с файловым вводом-выводом"]
+addopts = "-m 'not integration'"

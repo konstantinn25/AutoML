@@ -1,19 +1,23 @@
 """Фабрика сервера; реальная LLM создаётся при запуске приложения."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from automl_core.facts import DatasetFacts
+from automl_db.schemas import ProfileJob
 from fastapi import FastAPI
 from langchain_core.language_models.chat_models import BaseChatModel
 from langgraph.graph.state import CompiledStateGraph
+from sqlalchemy import Engine
 
 from server.agent.graph import build_graph
 from server.agent.llm import create_llm
 from server.agent.state import AgentState
 from server.agent.tools.dataset import dataset_tools
 from server.api.chat import router as chat_router
+from server.api.database import StorageSettings, mount_database
+from server.api.db_chat import router as db_chat_router
 from server.settings import Settings
 from server.storage.datasets import InMemoryDatasetStore
 from server.storage.interface import ChatStore
@@ -25,16 +29,26 @@ def create_app(
     llm: BaseChatModel | None = None,
     store: ChatStore | None = None,
     datasets: InMemoryDatasetStore | None = None,
+    *,
+    storage_settings: StorageSettings | None = None,
+    engine: Engine | None = None,
+    enqueue_profile: Callable[[ProfileJob], None] | None = None,
 ) -> FastAPI:
     """Создаёт API с изолированным хранилищем фактов и истории.
 
-    Факты загружаются до цикла и неизменны, поэтому для каждого
-    зарегистрированного датасета граф собирается один раз со своим набором тулов.
+    В локальном режиме факты загружаются до цикла. Для каждого зарегистрированного
+    датасета граф собирается один раз со своим набором тулов.
+    В режиме PostgreSQL чат получает историю и факты владельца из БД перед ходом.
     """
     settings = settings or Settings()
+    storage_settings = storage_settings or StorageSettings()
+    db_mode = (
+        (engine is not None or storage_settings.database_url is not None)
+        and datasets is None
+        and store is None
+    )
     datasets = datasets or InMemoryDatasetStore()
-
-    if settings.dataset_facts_path:
+    if not db_mode and settings.dataset_facts_path:
         datasets.register(
             DatasetFacts.model_validate_json(
                 Path(settings.dataset_facts_path).read_text(encoding="utf-8")
@@ -56,19 +70,35 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # Модель по настройкам создаётся при старте, когда загружен .env.
-        app.state.graphs = graphs_for()
-        yield
+        try:
+            if db_mode:
+                if (
+                    llm is None
+                    and settings.llm_model
+                    and settings.llm_api_key
+                    and settings.llm_base_url
+                ):
+                    app.state.db_chat_llm = create_llm(settings)
+            elif llm is None:
+                app.state.graphs = graphs_for()
+            yield
+        finally:
+            database.close()
 
     app = FastAPI(title="AutoML Server", lifespan=lifespan)
-    if llm is not None:
-        # Внедрённая модель (тесты): графы собираются сразу, lifespan не активируется.
-        app.state.graphs = graphs_for()
-
-    app.state.store = store or InMemoryChatStore()
-    app.state.datasets = datasets
-    app.state.session_datasets = {}
-    app.include_router(chat_router, prefix="/api/v1")
+    database = mount_database(app, storage_settings, engine)
+    database.enqueue_profile = enqueue_profile
+    if db_mode:
+        app.state.db_chat_settings = settings
+        app.state.db_chat_llm = llm
+        app.include_router(db_chat_router)
+    else:
+        if llm is not None:
+            app.state.graphs = graphs_for()
+        app.state.store = store or InMemoryChatStore()
+        app.state.datasets = datasets
+        app.state.session_datasets = {}
+        app.include_router(chat_router, prefix="/api/v1")
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

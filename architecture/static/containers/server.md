@@ -42,3 +42,5 @@ flowchart TB
 
     storage_if --> database
 ```
+
+[Как сервер проверяет доступ к данным](../../dynamic/storage.md)
