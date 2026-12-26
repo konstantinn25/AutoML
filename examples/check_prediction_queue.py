@@ -6,8 +6,9 @@ from tempfile import TemporaryDirectory
 from automl_core.training_queue import PREDICTION_TASK
 from automl_db import training
 from automl_db.schemas import ForwardRequest
-from check_async_training import isolated_worker, prepare, queue_client
+from check_async_training import isolated_worker, queue_client
 from check_training import isolated_db
+from prepare_training_case import prepare
 from server.prediction_dispatch import dispatch_prediction
 from worker.prediction import predict_one
 from worker.training_pipeline import run_training_job
