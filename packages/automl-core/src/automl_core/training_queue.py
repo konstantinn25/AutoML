@@ -6,6 +6,8 @@ from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+PREDICTION_TASK = "automl.predict"
+PREDICTION_QUEUE = "automl.prediction"
 TRAINING_TASK = "automl.train"
 TRAINING_QUEUE = "automl.training"
 
@@ -42,7 +44,10 @@ class QueueSettings(BaseSettings):
             "task_serializer": "json",
             "result_serializer": "json",
             "task_default_queue": TRAINING_QUEUE,
-            "task_routes": {TRAINING_TASK: {"queue": TRAINING_QUEUE}},
+            "task_routes": {
+                TRAINING_TASK: {"queue": TRAINING_QUEUE},
+                PREDICTION_TASK: {"queue": PREDICTION_QUEUE},
+            },
             "result_expires": 3600,
             "broker_connection_retry_on_startup": True,
         }

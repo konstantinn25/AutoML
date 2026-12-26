@@ -102,6 +102,8 @@ Idempotency-Key: 1706a550-9eab-45a1-925d-14ac1659cd39
 ]
 ```
 
+Для [получения предсказания](prediction_api.md) используются `model_id` и признаки из `feature_schema`.
+
 ## Ошибки запросов
 
 | Код HTTP | Причина |

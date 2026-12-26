@@ -18,6 +18,7 @@ from server.agent.tools.dataset import dataset_tools
 from server.api.chat import router as chat_router
 from server.api.database import StorageSettings, mount_database
 from server.api.db_chat import router as db_chat_router
+from server.api.forward import router as forward_router
 from server.api.training import router as training_router
 from server.settings import Settings
 from server.storage.datasets import InMemoryDatasetStore
@@ -90,6 +91,7 @@ def create_app(
     database = mount_database(app, storage_settings, engine)
     database.enqueue_profile = enqueue_profile
     app.include_router(training_router)
+    app.include_router(forward_router)
     if db_mode:
         app.state.db_chat_settings = settings
         app.state.db_chat_llm = llm
