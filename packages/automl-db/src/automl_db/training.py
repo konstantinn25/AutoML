@@ -230,3 +230,23 @@ def get_results(
         .order_by(TrainingMetric.dataset_part, TrainingMetric.metric_name)
     )
     return model, [Metric.model_validate(row) for row in rows], job
+
+
+def reserve_redispatch(
+    db: Session, user_id: int, job_id: int, expected_task_id: str, new_task_id: str
+) -> bool:
+    """Меняет ID попытки только для своего ожидающего запуска с прежним ID."""
+    if not expected_task_id or not new_task_id or expected_task_id == new_task_id:
+        raise ValueError("Нужны разные непустые ID попыток")
+    stmt = (
+        update(TrainingJob)
+        .where(
+            TrainingJob.id == job_id,
+            TrainingJob.user_id == user_id,
+            TrainingJob.status == "pending",
+            TrainingJob.celery_task_id == expected_task_id,
+        )
+        .values(celery_task_id=new_task_id)
+        .returning(TrainingJob.id)
+    )
+    return db.scalar(stmt) is not None

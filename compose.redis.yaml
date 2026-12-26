@@ -1,0 +1,27 @@
+services:
+  redis:
+    image: redis:7.4-alpine
+    environment:
+      REDISCLI_AUTH: ${AUTOML_REDIS_PASSWORD:?Set AUTOML_REDIS_PASSWORD in .env}
+    command:
+      - redis-server
+      - --requirepass
+      - "${AUTOML_REDIS_PASSWORD:?Set AUTOML_REDIS_PASSWORD in .env}"
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "127.0.0.1:${AUTOML_REDIS_PORT:-6379}:6379"
+    volumes:
+      - automl_redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  automl_redisdata:
