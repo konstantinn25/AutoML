@@ -39,3 +39,13 @@ async def confirm_task(
 ) -> SessionRecord:
     """Подтверждает постановку задачи и запускает подготовку train."""
     return await container.dialog.confirm_task(session_id, user.user_id)
+
+
+@router.post("/chat/{session_id}/launch-training", response_model=SessionRecord)
+async def launch_training(
+    session_id: str,
+    container: Container,
+    user: CurrentUser,
+) -> SessionRecord:
+    """Отправляет согласованную конфигурацию в worker; заглушка запуска обучения."""
+    return container.dialog.launch_training(session_id, user.user_id)

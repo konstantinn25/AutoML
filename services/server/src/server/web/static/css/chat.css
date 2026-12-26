@@ -1,0 +1,241 @@
+/* Панель чата: агент не запущен, лента сообщений, форма отправки */
+
+.chat-pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.chat-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 24px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--border);
+}
+
+.chat-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px;
+}
+
+.chat-empty,
+.chat-note {
+  margin: 16px auto 0;
+  width: fit-content;
+  max-width: 480px;
+  padding: 10px 16px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Заглушка пустой ленты скрывается, как только в потоке появились сообщения */
+
+.chat-empty:has(~ *) {
+  display: none;
+}
+
+.chat-note {
+  color: var(--accent);
+  border-style: solid;
+}
+
+/* Ошибки сервиса диалога: в ленте хода и в панели при подтверждении задачи */
+
+.chat-error,
+.form-error {
+  margin: 16px auto 0;
+  width: fit-content;
+  max-width: 480px;
+  padding: 10px 16px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--danger, #d66);
+  border-radius: var(--radius);
+  color: var(--text-1);
+  font-size: 13px;
+  text-align: center;
+}
+
+.form-error {
+  margin: 0;
+  width: auto;
+  max-width: 280px;
+}
+
+/* Постановка задачи, ожидающая подтверждения пользователя */
+
+.confirm-block {
+  margin: 16px 24px 0;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  border: 1px solid var(--accent-dim);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+
+.confirm-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.confirm-row {
+  font-size: 14px;
+  color: var(--text-1);
+}
+
+.confirm-value {
+  font-family: var(--mono);
+  color: var(--text-0);
+}
+
+/* Значение поля конфигурации: JSON в моноширинном блоке с прокруткой */
+
+.config-value {
+  margin: 0;
+  padding: 8px 10px;
+  width: 100%;
+  max-height: 220px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--bg-2);
+  border-radius: var(--radius);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-note {
+  margin: 16px 0 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+/* Строка «Думаю...» исчезает с появлением итогового абзаца агента или конца хода */
+
+.chat-messages .thinking:has(~ .message--agent),
+.chat-messages .thinking:has(~ .turn-end) {
+  display: none;
+}
+
+.dots span {
+  animation: dot-blink 1.2s infinite;
+}
+
+.dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+/* Точки видимы постоянно, яркость волной пробегает по очереди */
+
+@keyframes dot-blink {
+  0%,
+  80%,
+  100% {
+    opacity: 0.35;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+
+/* Сообщения - отдельные абзацы; пользовательские выделены светлой левой границей */
+
+.message {
+  margin: 16px 0 0;
+  padding: 2px 0;
+}
+
+.message--user {
+  border-left: 2px solid var(--accent-dim);
+  padding-left: 12px;
+}
+
+.message-role {
+  margin-bottom: 2px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-2);
+}
+
+.message--user .message-role {
+  color: var(--accent);
+}
+
+.message-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-form {
+  display: flex;
+  gap: 8px;
+  padding: 16px 24px;
+  background: var(--bg-1);
+  border-top: 1px solid var(--border);
+}
+
+.chat-input {
+  flex: 1;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  color: var(--text-0);
+}
+
+.chat-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.chat-input::placeholder {
+  color: var(--text-2);
+}
+
+/* Состояние «агент не запущен»: правая панель с кнопкой запуска */
+
+.chat-placeholder {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+}
+
+.placeholder-title {
+  margin: 0;
+  font-size: 18px;
+  color: var(--text-0);
+}
+
+.placeholder-hint {
+  margin: 0;
+  color: var(--text-2);
+}

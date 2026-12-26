@@ -23,11 +23,17 @@ from server.service.errors import (
 )
 from server.service.graphs import Graph, GraphRegistry
 from server.service.prepare import TrainPreparer
+from server.service.worker import WorkerStub
+from server.storage.chats import ChatStore
 from server.storage.datasets import DatasetRecord, DatasetStore
-from server.storage.interface import ChatStore
 from server.storage.sessions import SessionRecord, SessionStatus, SessionStore
 
 _EMPTY_REPLY = "(агент вернул пустой ответ)"
+
+_CONTINUE_CONFIGURATION_MESSAGE = (
+    "Постановка задачи подтверждена; обучающая часть подготовлена. "
+    "Собери конфигурацию обучения."
+)
 
 
 class TurnResult(BaseModel):
@@ -50,25 +56,6 @@ class TurnResult(BaseModel):
         description="События исполнения тулов за ход в порядке исполнения",
     )
 
-    # @model_serializer
-    # def _serialize(self) -> dict[str, Any]:
-    #     """Готовит JSON хода: события тулов полные, пустые task/config опускаются."""
-    #     payload: dict[str, Any] = {
-    #         "reply": self.reply,
-    #         "awaiting_user": self.awaiting_user,
-    #         "tool_events": [
-    #             event.model_dump(mode="json") for event in self.tool_events
-    #         ],
-    #     }
-    #
-    #     if self.task is not None:
-    #         payload["task"] = self.task.model_dump(mode="json")
-    #
-    #     if self.config is not None:
-    #         payload["config"] = self.config.model_dump(mode="json")
-    #
-    #     return payload
-
 
 class DialogService:
     """Проводит ходы диалога и переключение фаз; используется API и CLI."""
@@ -78,6 +65,7 @@ class DialogService:
     _datasets: DatasetStore
     _graphs: GraphRegistry
     _preparer: TrainPreparer
+    _worker: WorkerStub
 
     def __init__(
         self,
@@ -87,13 +75,15 @@ class DialogService:
         datasets: DatasetStore,
         graphs: GraphRegistry,
         preparer: TrainPreparer,
+        worker: WorkerStub,
     ) -> None:
-        """Принимает хранилища, реестр графов и подготовитель train."""
+        """Принимает хранилища, реестр графов, подготовитель train и заглушку worker."""
         self._chats = chats
         self._sessions = sessions
         self._datasets = datasets
         self._graphs = graphs
         self._preparer = preparer
+        self._worker = worker
 
     def start_session(self, user_id: str, dataset_id: str) -> SessionRecord:
         """Создаёт или возвращает единственную сессию пары (пользователь, датасет)."""
@@ -138,6 +128,9 @@ class DialogService:
         if task is not None and record.facts.train is None:
             _ = self._sessions.update_status(session_id, "awaiting_confirmation")
 
+        elif config is not None:
+            _ = self._sessions.update_status(session_id, "config_ready")
+
         return TurnResult(
             reply=reply if reply else _EMPTY_REPLY,
             awaiting_user=awaiting_user,
@@ -175,6 +168,21 @@ class DialogService:
         self._graphs.invalidate(record.dataset_id)
 
         return self._sessions.update_status(session_id, "configuring")
+
+    def launch_training(self, session_id: str, user_id: str) -> SessionRecord:
+        """Отправляет согласованную конфигурацию в worker; заглушка запуска обучения."""
+        session = self._session(session_id, user_id)
+
+        if session.status != "config_ready":
+            raise InvalidSessionStateError("Нет конфигурации, ожидающей запуска")
+
+        payload = extract_worker_payload(self._chats.load_history(session_id))
+        if payload is None:
+            raise InvalidSessionStateError("Конфигурация не найдена в истории сессии")
+
+        self._worker.submit(session_id, payload)
+
+        return self._sessions.update_status(session_id, "training")
 
     def _session(self, session_id: str, user_id: str) -> SessionRecord:
         """Читает сессию и проверяет владельца."""

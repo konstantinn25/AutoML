@@ -1,0 +1,109 @@
+/* Каркас интерфейса: полноэкранное меню слева + панель чата справа */
+
+.layout {
+  display: flex;
+  height: 100dvh;
+}
+
+.sidebar {
+  width: 260px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 12px;
+  background: var(--bg-1);
+  border-right: 1px solid var(--border);
+}
+
+.brand {
+  padding: 0 8px;
+  font-family: var(--mono);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.sidebar-footer {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.username {
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.new-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.session-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+}
+
+.session-item {
+  display: block;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  color: var(--text-1);
+  text-decoration: none;
+}
+
+.session-item:hover {
+  background: var(--bg-2);
+  color: var(--text-0);
+}
+
+.session-item.is-active {
+  background: var(--bg-2);
+  color: var(--text-0);
+  border-left: 2px solid var(--accent);
+}
+
+.session-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Метка фазы диалога в пункте меню: внимание - ожидание подтверждения */
+
+.session-status {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.session-status--wait {
+  color: var(--accent);
+}
+
+.session-empty {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.chat-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}

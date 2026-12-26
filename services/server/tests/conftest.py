@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, override
 
@@ -6,16 +6,16 @@ import pytest
 from fastapi import FastAPI
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from pydantic import SecretStr
 from server.auth.jwt import create_access_token
 from server.main import create_app
 from server.service.container import AppContainer, build_container
 from server.service.registration import register_raw_dataset
 from server.settings import Settings
+from server.storage.chats import InMemoryChatStore
 from server.storage.datasets import InMemoryDatasetStore
-from server.storage.memory import InMemoryChatStore
 from server.storage.sessions import InMemorySessionStore
 
 TEST_DATASET_ID = "test-dataset"
@@ -24,6 +24,16 @@ TEST_USERNAME = "tester"
 TEST_PASSWORD = "test-password"
 
 TEST_JWT_SECRET = "test-secret-0123456789abcdef0123456789"
+_STREAM_PIECE_SIZE = 8
+
+
+def _fresh_message(message: BaseMessage) -> BaseMessage:
+    """Копия заготовленного ответа без идентификатора сообщения."""
+    fresh = message.model_copy(deep=True)
+    fresh.id = None
+
+    return fresh
+
 
 TEST_SETTINGS = Settings(
     jwt_secret=SecretStr(TEST_JWT_SECRET),
@@ -34,6 +44,8 @@ TEST_SETTINGS = Settings(
 )
 
 DATASET_CSV = "a,label\n1,0\n2,1\n3,0\n4,1\n"
+
+DATASET_CSV_ENCODED = DATASET_CSV.encode("utf-8")
 
 
 def write_raw_dataset(tmp_path: Path, name: str = TEST_DATASET_ID) -> Path:
@@ -79,7 +91,47 @@ class ScriptedChatModel(BaseChatModel):
 
         self._index += 1
 
-        return ChatResult(generations=[ChatGeneration(message=response)])
+        return ChatResult(
+            generations=[ChatGeneration(message=_fresh_message(response))]
+        )
+
+    @override
+    def _stream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> Iterator[ChatGenerationChunk]:
+        """
+        Стримит заготовленный ответ кусками для проверки потоковой обработки.
+
+        Сообщение с вызовом тула отдаётся одним куском вместе с ``tool_calls``:
+        при агрегации потока вызов тула терять нельзя.
+        Пустой текст всё равно даёт один кусок, иначе поток окажется пустым.
+        """
+        result = self._generate(messages, stop=stop, run_manager=run_manager)
+        message = result.generations[0].message
+
+        if isinstance(message, AIMessage) and message.tool_calls:
+            yield ChatGenerationChunk(
+                message=AIMessageChunk(
+                    content=message.text,
+                    additional_kwargs=message.additional_kwargs,
+                    tool_calls=message.tool_calls,
+                )
+            )
+            return
+
+        content = message.text
+
+        pieces = [
+            content[start : start + _STREAM_PIECE_SIZE]
+            for start in range(0, len(content), _STREAM_PIECE_SIZE)
+        ] or [""]
+
+        for piece in pieces:
+            yield ChatGenerationChunk(message=AIMessageChunk(content=piece))
 
 
 @pytest.fixture()

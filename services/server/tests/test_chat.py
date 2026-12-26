@@ -43,7 +43,7 @@ def test_append_user_message_plain_becomes_human_message() -> None:
 
 
 def test_append_user_message_after_interrupt_becomes_tool_result() -> None:
-    """Ответ пользователя на вопрос агента становится ToolMessage с tool_call_id"""
+    """Ответ пользователя на вопрос агента становится ToolMessage с данными тула."""
     history: list[AnyMessage] = [
         HumanMessage(content="Поставь задачу"),
         _ask_user("Какой таргет?"),
@@ -55,6 +55,7 @@ def test_append_user_message_after_interrupt_becomes_tool_result() -> None:
 
     assert isinstance(last, ToolMessage)
     assert last.content == "цена дома"
+    assert last.name == "ask_user"
     assert last.tool_call_id == "call_1"
 
 

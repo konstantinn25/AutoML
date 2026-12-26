@@ -1,8 +1,10 @@
 """Фабрика сервера; модель и графы создаются лениво, при первом диалоге."""
 
 import importlib.metadata
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from server.api.auth import router as auth_router
@@ -11,6 +13,9 @@ from server.api.errors import install_dialog_error_handlers
 from server.api.sessions import router as sessions_router
 from server.service.container import AppContainer, build_container
 from server.settings import Settings
+from server.web.router import router as web_router
+
+_STATIC_DIR = Path(__file__).parent / "web" / "static"
 
 _SERVICE_DESCRIPTION = (
     "Сервис автоматической конфигурации ML-пайплайнов "
@@ -67,6 +72,9 @@ def create_app(
     app.include_router(auth_router, prefix="/api/v1")
     app.include_router(sessions_router, prefix="/api/v1")
     app.include_router(chat_router, prefix="/api/v1")
+    app.include_router(web_router)
+
+    app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
 
     @app.get("/health")
     async def health() -> dict[str, str]:

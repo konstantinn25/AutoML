@@ -1,0 +1,36 @@
+<section id="chat-pane" class="chat-pane">
+  <header class="chat-header">
+    <span class="chat-title">{{ session_view.title }}</span>
+    {% if session_view.status == "awaiting_confirmation" %}
+    <span class="session-status session-status--wait">Ожидает подтверждения</span>
+    {% elif session_view.status == "configuring" %}
+    <span class="session-status">Train подготовлен</span>
+    {% elif session_view.status == "config_ready" %}
+    <span class="session-status">Конфигурация готова</span>
+    {% elif session_view.status == "training" %}
+    <span class="session-status">Обучение запущено</span>
+    {% endif %}
+  </header>
+  {% include "partials/messages.html" %}
+  {% if confirmation %}
+  {% include "partials/confirm_block.html" %}
+  {% endif %}
+  {% if config_panel %}
+  {% include "partials/config_block.html" %}
+  {% endif %}
+  {% if error %}
+  <div class="chat-error">{{ error }}</div>
+  {% endif %}
+  <form class="chat-form"
+        action="/chat/sessions/{{ session_id }}/messages"
+        method="post"
+        onsubmit="sendMessage(event)">
+    <input class="chat-input"
+           type="text"
+           name="message"
+           placeholder="Опишите ML-задачу или ответьте на вопрос агента…"
+           autocomplete="off"
+           autofocus>
+    <button class="btn btn--accent" type="submit">Отправить</button>
+  </form>
+</section>

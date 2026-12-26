@@ -1,5 +1,5 @@
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
-from server.storage.memory import InMemoryChatStore
+from server.storage.chats import InMemoryChatStore
 
 
 def test_load_missing_session_returns_empty_list() -> None:

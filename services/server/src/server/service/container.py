@@ -7,10 +7,10 @@ from server.service.dialog import DialogService
 from server.service.graphs import GraphRegistry
 from server.service.prepare import TrainPreparer, prepare_facts_from_raw
 from server.service.registration import register_datasets_from_settings
+from server.service.worker import WorkerStub
 from server.settings import Settings
+from server.storage.chats import ChatStore, InMemoryChatStore
 from server.storage.datasets import DatasetStore, InMemoryDatasetStore
-from server.storage.interface import ChatStore
-from server.storage.memory import InMemoryChatStore
 from server.storage.sessions import InMemorySessionStore, SessionStore
 
 
@@ -22,6 +22,7 @@ class AppContainer:
     sessions: SessionStore
     datasets: DatasetStore
     dialog: DialogService
+    worker: WorkerStub
 
     def __init__(
         self,
@@ -31,13 +32,15 @@ class AppContainer:
         sessions: SessionStore,
         datasets: DatasetStore,
         dialog: DialogService,
+        worker: WorkerStub,
     ) -> None:
-        """Хранит настройки, хранилища и сервис диалога."""
+        """Хранит настройки, хранилища, сервис диалога и заглушку worker."""
         self.settings = settings
         self.chats = chats
         self.sessions = sessions
         self.datasets = datasets
         self.dialog = dialog
+        self.worker = worker
 
 
 def build_container(
@@ -48,6 +51,7 @@ def build_container(
     sessions: SessionStore | None = None,
     datasets: DatasetStore | None = None,
     preparer: TrainPreparer | None = None,
+    worker: WorkerStub | None = None,
 ) -> AppContainer:
     """
     Собирает контейнер; внедрённые хранилища и модель используются как есть.
@@ -61,6 +65,7 @@ def build_container(
     chats = chats or InMemoryChatStore()
     sessions = sessions or InMemorySessionStore()
     datasets = datasets or InMemoryDatasetStore()
+    worker = worker or WorkerStub()
 
     if register_from_settings:
         register_datasets_from_settings(datasets, settings)
@@ -75,6 +80,7 @@ def build_container(
         datasets=datasets,
         graphs=GraphRegistry(llm_factory, settings.agent_max_iterations),
         preparer=preparer or prepare_facts_from_raw,
+        worker=worker,
     )
 
     return AppContainer(
@@ -83,4 +89,5 @@ def build_container(
         sessions=sessions,
         datasets=datasets,
         dialog=dialog,
+        worker=worker,
     )
