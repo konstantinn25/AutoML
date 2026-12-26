@@ -34,7 +34,12 @@ def create_app(
     engine: Engine | None = None,
     enqueue_profile: Callable[[ProfileJob], None] | None = None,
 ) -> FastAPI:
-    """Выбирает чат с PostgreSQL или локальные графы для зарегистрированных датасетов."""
+    """Создаёт API с изолированным хранилищем фактов и истории.
+
+    В локальном режиме факты загружаются до цикла. Для каждого зарегистрированного
+    датасета граф собирается один раз со своим набором тулов.
+    В режиме PostgreSQL чат получает историю и факты владельца из БД перед ходом.
+    """
     settings = settings or Settings()
     storage_settings = storage_settings or StorageSettings()
     db_mode = (

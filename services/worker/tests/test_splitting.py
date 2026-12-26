@@ -9,9 +9,10 @@ from automl_db.split_plan import Shuffle, SplitPlan
 from pydantic import ValidationError
 from worker.olist import ACTUAL, PROMISED, PURCHASE, order_table
 from worker.prepare_split import read_source
-from worker.split_examples import scenario
 from worker.split_storage import prepare_files
 from worker.splitting import Parts, split_table
+
+from examples.split_examples import scenario
 
 
 def _student_data() -> pd.DataFrame:

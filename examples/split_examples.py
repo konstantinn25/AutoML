@@ -6,7 +6,6 @@ from datetime import datetime
 from automl_db import chats, datasets
 from automl_db.session import DatabaseSettings, make_engine, session_factory
 from automl_db.split_plan import ByTime, Shuffle, SplitPlan
-
 from worker.olist import ACTUAL, PURCHASE
 from worker.prepare_split import run_split_job
 

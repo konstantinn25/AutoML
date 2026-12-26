@@ -47,3 +47,5 @@
 ## Хранение данных
 
 [Справочник 11 таблиц PostgreSQL, ER-диаграмма и правила доступа](static/containers/AutoML_tables.md).
+
+[Доступ к истории и подготовка данных](dynamic/storage.md) · [Настройка БД и миграции](../packages/automl-db/README.md)

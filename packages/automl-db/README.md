@@ -43,3 +43,19 @@ docker compose -f compose.db.yaml exec -T db createdb -U automl automl_test
 uv run --locked --all-packages pytest packages services -q
 uv run --locked --all-packages pytest -m integration packages services -q
 ```
+
+## Подготовка выборок на примерах
+
+Используй логин владельца и ID уже зарегистрированного датасета с готовым профилем. Команда создаёт разбиение в БД и сохраняет файлы в общем томе.
+
+```powershell
+uv run --locked --all-packages python examples/split_examples.py SD-04 "<login>" "<dataset_id>"
+```
+
+Поддерживаются SD-04, AH-02, DIA-01 и OL-01. Правила этих четырёх сценариев находятся в примере. Для OL-01 worker читает несколько таблиц из ZIP через `worker.olist.read_orders` и формирует одну строку на заказ до разбиения.
+
+Для запуска mypy в Windows укажи интерпретатор текущего окружения явно.
+
+```powershell
+uv run --locked --all-packages mypy --python-executable .venv\Scripts\python.exe packages services
+```
