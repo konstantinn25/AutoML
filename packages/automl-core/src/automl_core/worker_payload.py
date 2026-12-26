@@ -3,9 +3,10 @@
 from typing import Any
 
 from data_analysis.dataset_tools import build_configuration_profile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from automl_core.configuration_builder import build_base_config, build_settings
+from automl_core.constants import IMBALANCE_THRESHOLD
 from automl_core.facts import DatasetFacts, FactError, train_profile
 from automl_core.training_request import TrainingRequest
 from automl_core.validation import get_validation_params
@@ -18,6 +19,63 @@ class WorkerPayload(BaseModel):
     train_fingerprint: str
     config: dict[str, Any]
     settings: dict[str, Any]
+
+    warnings: list[str] = Field(
+        default_factory=list, description="Предупреждения перед подтверждением обучения"
+    )
+
+
+def build_configuration_warnings(
+    facts: DatasetFacts,
+    available_features: set[str],
+) -> list[str]:
+    """Формирует предупреждения на основе профиля данных и конфигурации."""
+
+    warnings: list[str] = []
+
+    # Проверка дисбаланса классов
+    if facts.balance is not None:
+        ratio = facts.balance.imbalance_ratio
+
+        if ratio is not None and ratio >= IMBALANCE_THRESHOLD:
+            warnings.append(
+                f"Обнаружен сильный дисбаланс классов ({ratio:.1f}:1). "
+                "Рекомендуется проверить выбор метрики качества."
+            )
+
+    # Проверка потенциальных утечек данных
+    leakage_codes = {
+        "target_copy",
+        "class_proxy",
+        "missingness_proxy",
+        "high_target_correlation",
+        "target_sum",
+    }
+
+    if any(
+        issue.status == "suspected"
+        and issue.code in leakage_codes
+        and issue.columns
+        and set(issue.columns).issubset(available_features)
+        for issue in facts.leakage
+    ):
+        warnings.append(
+            "Обнаружена потенциальная утечка данных. "
+            "Проверьте происхождение признаков и их доступность "
+            "на момент предсказания."
+        )
+
+    # Проверка доступности признаков
+    if any(
+        issue.code == "availability_unknown"
+        and available_features.intersection(issue.columns)
+        for issue in facts.leakage
+    ):
+        warnings.append(
+            "Доступность некоторых признаков на момент предсказания не подтверждена."
+        )
+
+    return warnings
 
 
 def build_worker_payload(
@@ -46,6 +104,12 @@ def build_worker_payload(
 
     config = build_base_config(request, profile)
 
+    available = set(train.columns) - {request.target} - set(profile.columns_to_exclude)
+    if not available:
+        raise FactError(
+            "После исключения столбцов не осталось входных признаков для обучения модели."
+        )
+
     get_validation_params(config)
 
     return WorkerPayload(
@@ -53,4 +117,5 @@ def build_worker_payload(
         train_fingerprint=train.fingerprint,
         config=config,
         settings=build_settings(request),
+        warnings=build_configuration_warnings(facts, available),
     )
