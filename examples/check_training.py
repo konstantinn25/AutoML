@@ -4,7 +4,7 @@ import argparse
 import json
 import math
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from importlib.metadata import version
 from io import BytesIO
@@ -168,7 +168,10 @@ def verify(
     return scores
 
 
-def run(case: str, limit: int, cpus: int) -> None:
+Dispatch = Callable[[sessionmaker[Session], Path, int, int], tuple[int, int, str]]
+
+
+def run(case: str, limit: int, cpus: int, *, dispatch: Dispatch | None = None) -> None:
     """Проверяет путь от публикации выборок до повторной оценки модели."""
     filename, shape, extra = CASES[case]
     archive = DATA / filename
@@ -232,11 +235,16 @@ def run(case: str, limit: int, cpus: int) -> None:
             chat = chats.open_chat(db, user, case, dataset_id, sid)
             cid = configurations.save_draft(db, user, chat.id, request)
             configurations.confirm_configuration(db, user, cid)
-            job = training.create_job(db, user, cid, case).job_id
-        print("Запускаю worker", job, flush=True)
-        mid = run_training_job(factory, root, job)
-        if mid is None or run_training_job(factory, root, job) is not None:
-            raise RuntimeError("Ошибка захвата задания")
+            if dispatch is None:
+                job = training.create_job(db, user, cid, case).job_id
+        if dispatch is None:
+            print("Запускаю worker", job, flush=True)
+            mid = run_training_job(factory, root, job)
+            if mid is None or run_training_job(factory, root, job) is not None:
+                raise RuntimeError("Ошибка захвата задания")
+            task_id = None
+        else:
+            job, mid, task_id = dispatch(factory, root, user, cid)
         with factory() as db:
             model, metrics, stored = training.get_results(db, user, job)
             report = stored.report or {}
@@ -275,6 +283,11 @@ def run(case: str, limit: int, cpus: int) -> None:
         checked = verify(case, predictor, test, features)
         result = {
             "scenario": case,
+            "execution": "celery" if dispatch else "direct",
+            "job_id": job,
+            "celery_task_id": task_id,
+            "model_id": mid,
+            "status": stored.status,
             "train": len(train),
             "test": len(test),
             "features": len(features),

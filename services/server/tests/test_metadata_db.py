@@ -276,6 +276,8 @@ def test_job_and_permissions(factory: sessionmaker[Session], tmp_path: Path) -> 
         )
         assert training.list_models(db, user)[0].id == mid
         assert training.list_models(db, other) == []
+        with pytest.raises(NotFound):
+            training.get_results(db, other, job)
         assert not training.claim_job(db, job)
         with pytest.raises(Conflict):
             training.fail_job(db, job, "ошибка")
@@ -1102,3 +1104,209 @@ def test_split_failed(factory: sessionmaker[Session], tmp_path: Path) -> None:
         with pytest.raises(Conflict):
             datasets.get_facts(db, owner, "missing", sid)
     assert not run_split_job(factory, tmp_path, owner, sid)
+
+
+def test_dispatch_after_commit(factory: sessionmaker[Session], tmp_path: Path) -> None:
+    """Подтверждает видимость задания из другой сессии в момент отправки."""
+    from unittest.mock import Mock
+
+    from automl_core.training_queue import TRAINING_TASK
+    from automl_db.models import TrainingJob
+    from server.training_dispatch import enqueue_training
+
+    user = _user(factory, "dispatcher")
+    sid = _prepare(factory, tmp_path, user, "dispatch")
+    with factory.begin() as db:
+        cid = _draft(db, user, "dispatch", sid)
+        configurations.confirm_configuration(db, user, cid)
+
+    def publish(
+        name: str, *, kwargs: dict[str, int], task_id: str, retry: bool
+    ) -> None:
+        assert name == TRAINING_TASK and not retry
+        with factory() as other:
+            row = other.get(TrainingJob, kwargs["job_id"])
+            assert row is not None and row.status == "pending"
+            assert row.celery_task_id == task_id
+
+    client = Mock()
+    client.send_task.side_effect = publish
+    first = enqueue_training(
+        factory, client, user_id=user, configuration_id=cid, idempotency_key="start"
+    )
+    second = enqueue_training(
+        factory, client, user_id=user, configuration_id=cid, idempotency_key="start"
+    )
+    assert first.created and not second.created
+    assert first.job_id == second.job_id
+    client.send_task.assert_called_once()
+
+
+def test_recover_dispatch(factory: sessionmaker[Session], tmp_path: Path) -> None:
+    """Два конкурирующих повтора после таймаута публикуют только одну копию."""
+    from unittest.mock import Mock
+
+    from server.training_dispatch import (
+        DispatchUncertain,
+        enqueue_training,
+        redispatch_training,
+    )
+
+    owner = _user(factory, "recover")
+    other = _user(factory, "other")
+    sid = _prepare(factory, tmp_path, owner, "recover")
+    with factory.begin() as db:
+        cid = _draft(db, owner, "recover", sid)
+        configurations.confirm_configuration(db, owner, cid)
+
+    client = Mock()
+    client.send_task.side_effect = TimeoutError()
+    with pytest.raises(DispatchUncertain) as caught:
+        enqueue_training(
+            factory, client, user_id=owner, configuration_id=cid, idempotency_key="demo"
+        )
+    error = caught.value
+    job = error.job_id
+
+    def retry(user: int, task_id: str) -> bool:
+        return redispatch_training(
+            factory, client, user_id=user, job_id=job, expected_task_id=task_id
+        )
+
+    assert not retry(other, error.task_id)
+    with pytest.raises(DispatchUncertain) as again:
+        retry(owner, error.task_id)
+    assert again.value.job_id == job and again.value.task_id != error.task_id
+    client.send_task.side_effect = None
+    assert not retry(owner, error.task_id)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(retry, [owner, owner], [again.value.task_id] * 2))
+    assert sorted(results) == [False, True]
+    assert client.send_task.call_count == 3
+    latest = client.send_task.call_args.kwargs["task_id"]
+    assert latest != again.value.task_id
+    assert client.send_task.call_args.kwargs["kwargs"] == {"job_id": job}
+    with factory.begin() as db:
+        assert training.claim_job(db, job)
+        assert not training.claim_job(db, job)
+    assert not retry(owner, latest)
+    with factory.begin() as db:
+        training.fail_job(db, job, "Ошибка обучения")
+    assert not retry(owner, latest)
+    assert client.send_task.call_count == 3
+
+
+def test_pending_job_guards(factory: sessionmaker[Session], tmp_path: Path) -> None:
+    """Проверяет доступ к ожидающему заданию и отклонение неверных параметров."""
+    owner = _user(factory, "owner")
+    other = _user(factory, "other")
+    job = _job(factory, tmp_path, owner, "pending")
+    with factory.begin() as db:
+        cfg = training.get_job(db, owner, job).configuration_id
+        for key in ("   ", "x" * 129):
+            with pytest.raises(ValueError, match="Ключ запроса"):
+                training.create_job(db, owner, cfg, key)
+        with pytest.raises(NotFound):
+            training.get_job(db, other, job)
+        with pytest.raises(NotFound):
+            training.load_training_input(db, -1)
+        with pytest.raises(Conflict, match="running"):
+            training.load_training_input(db, job)
+        with pytest.raises(Conflict, match="не опубликован"):
+            training.get_results(db, owner, job)
+        with pytest.raises(ValueError, match="причину"):
+            training.fail_job(db, job, "  ", before_dispatch=True)
+        assert training.get_job(db, owner, job).status == "pending"
+
+
+@pytest.mark.parametrize(("old", "new"), [("", "b"), ("a", ""), ("a", "a")])
+def test_invalid_attempt_ids(
+    factory: sessionmaker[Session], old: str, new: str
+) -> None:
+    """Для повторной отправки требуются два разных непустых ID."""
+    with factory() as db, pytest.raises(ValueError, match="ID попыток"):
+        training.reserve_redispatch(db, 1, 1, old, new)
+
+
+def test_wrong_dataset_in_payload(
+    factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Worker отказывается обучаться на данных чужой версии."""
+    owner = _user(factory, "owner")
+    job = _job(factory, tmp_path, owner, "original")
+    with factory() as db:
+        assert training.claim_job(db, job)
+        cid = training.get_job(db, owner, job).configuration_id
+        config = configurations.get_configuration(db, owner, cid)
+        assert config.worker_payload is not None
+        with db.no_autoflush:
+            config.worker_payload = {**config.worker_payload, "dataset_id": "different"}
+            with pytest.raises(Conflict, match="сохранённым данным"):
+                training.load_training_input(db, job)
+
+
+@pytest.mark.parametrize("wrong_schema", [True, False])
+def test_reject_wrong_model(
+    factory: sessionmaker[Session], tmp_path: Path, wrong_schema: bool
+) -> None:
+    """Чужой каталог и изменённый порядок признаков блокируют публикацию."""
+    owner = _user(factory, "owner")
+    job = _job(factory, tmp_path, owner, "model")
+    with factory.begin() as db:
+        assert training.claim_job(db, job)
+        inputs = training.load_training_input(db, job)
+        columns = [col for col in inputs.files.columns if col.name in {"a", "z"}]
+        result = FinishedTraining(
+            name="model",
+            model_path=f"models/{job if wrong_schema else job + 1}/predictor",
+            feature_schema=columns[::-1] if wrong_schema else columns,
+            metrics=[
+                Metric(dataset_part="test", metric_name="accuracy", metric_value=0.75)
+            ],
+        )
+        with pytest.raises(
+            ValueError, match="Схема признаков" if wrong_schema else "Каталог модели"
+        ):
+            training.complete_job(db, job, result)
+        assert training.list_models(db, owner) == []
+        assert training.get_job(db, owner, job).status == "running"
+
+
+def test_timeout_after_delivery(factory: sessionmaker[Session], tmp_path: Path) -> None:
+    """Потеря подтверждения после доставки не должна запускать второе обучение."""
+    from unittest.mock import Mock
+
+    from server.training_dispatch import (
+        DispatchUncertain,
+        enqueue_training,
+        redispatch_training,
+    )
+
+    owner = _user(factory, "owner")
+    sid = _prepare(factory, tmp_path, owner, "delivered")
+    with factory.begin() as db:
+        cid = _draft(db, owner, "delivered", sid)
+        configurations.confirm_configuration(db, owner, cid)
+
+    def deliver(_name: str, *, kwargs: dict[str, int], **_options: object) -> None:
+        _finish(factory, tmp_path, kwargs["job_id"])
+        raise TimeoutError("Нет подтверждения")
+
+    client = Mock()
+    client.send_task.side_effect = deliver
+    with pytest.raises(DispatchUncertain) as caught:
+        enqueue_training(
+            factory, client, user_id=owner, configuration_id=cid, idempotency_key="demo"
+        )
+    error = caught.value
+    assert not redispatch_training(
+        factory,
+        client,
+        user_id=owner,
+        job_id=error.job_id,
+        expected_task_id=error.task_id,
+    )
+    client.send_task.assert_called_once()
+    with factory() as db:
+        assert training.get_job(db, owner, error.job_id).status == "completed"
+        assert len(training.list_models(db, owner)) == 1
