@@ -1,10 +1,11 @@
 import sys
 from zipfile import ZipFile
-from worker.automl_backend import evaluate_model, train_model
+
+import pandas as pd
 from automl_core.configuration_builder import build_base_config, build_settings
 from automl_core.training_request import TrainingRequest
 from data_analysis.dataset_tools import ConfigurationProfile
-import pandas as pd
+from worker.automl_backend import evaluate_model, train_model
 
 FEATURES = [
     "customer_state",
@@ -15,15 +16,20 @@ FEATURES = [
 ]
 
 
-# Чтение выбранных столбцов CSV из архива Olist
-def read_table(archive, filename, columns, date_columns=None):
+def read_table(
+    archive: ZipFile,
+    filename: str,
+    columns: list[str],
+    date_columns: list[str] | None = None,
+) -> pd.DataFrame:
+    """Чтение выбранных столбцов CSV из архива Olist."""
     name = next(name for name in archive.namelist() if name.split("/")[-1] == filename)
     with archive.open(name) as file:
         return pd.read_csv(file, usecols=columns, parse_dates=date_columns)
 
 
-# Сборка одной строку на заказ и расчет метки просрочки
-def prepare_orders(archive_path):
+def prepare_orders(archive_path: str) -> pd.DataFrame:
+    """Сборка одной строки на заказ и расчет метки просрочки."""
     with ZipFile(archive_path) as archive:
         orders = read_table(
             archive,
@@ -82,11 +88,12 @@ def prepare_orders(archive_path):
         "order_purchase_timestamp",
         "order_delivered_customer_date",
     ]
-    return result[metadata + FEATURES + ["late_delivery"]]
+    output: pd.DataFrame = result[metadata + FEATURES + ["late_delivery"]]
+    return output
 
 
-# Деление заказов по времени покупки и учет даты доставки на границах периодов
-def split_orders(data):
+def split_orders(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Деление заказов по времени покупки и учет даты доставки на границах периодов."""
     val_start = pd.Timestamp("2018-04-01")
     test_start = pd.Timestamp("2018-05-26 18:18:03")
 

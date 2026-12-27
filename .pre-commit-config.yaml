@@ -14,16 +14,20 @@ repos:
         args: ["--maxkb=500"]
       - id: detect-private-key
 
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.9.6
-    hooks:
-      - id: ruff
-        exclude: ^docs/
-      - id: ruff-format
-        exclude: ^docs/
-
   - repo: local
     hooks:
+      - id: ruff
+        name: ruff
+        entry: uv run --locked ruff check
+        language: system
+        types_or: [python, pyi, jupyter]
+
+      - id: ruff-format
+        name: ruff-format
+        entry: uv run --locked ruff format
+        language: system
+        types_or: [python, pyi, jupyter]
+
       - id: uv-lock-check
         name: uv lock check
         entry: uv lock --check
@@ -33,14 +37,14 @@ repos:
 
       - id: mypy
         name: mypy
-        entry: uv run mypy services
+        entry: uv run --locked mypy .
         language: system
         pass_filenames: false
         types: [python]
 
       - id: pytest-unit
         name: pytest
-        entry: uv run pytest services
+        entry: uv run --locked pytest services packages
         language: system
         pass_filenames: false
         types: [python]

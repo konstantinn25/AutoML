@@ -25,9 +25,6 @@
 не требуется. Для проверки без LLM команда `make stack-e2e` создаёт тестовые данные
 в отдельном стеке после сборки образов.
 
-Для запуска тестов необходимы [тестовая БД](packages/automl-db/README.md) и Redis.
-Команда из корня проекта - `uv run --locked --all-packages pytest -o addopts= packages services -q`.
-
 ```bash
 make stack-up
 curl -fsS http://127.0.0.1:8000/openapi.json -o /dev/null
@@ -80,6 +77,55 @@ AUTOML_LLM_API_KEY=<ключ провайдера>
 
 ```bash
 curl -fsS http://127.0.0.1:8000/stats
+```
+
+## Проверка качества кода и запуск тестов
+
+Команды выполняются из корня проекта. Для подготовки окружения необходимы Python 3.12+ и uv.
+
+```bash
+uv sync --locked --all-packages
+```
+
+Ruff проверяет код и форматирование во всём репозитории, включая ноутбуки в `docs/Datasets`.
+mypy проверяет типы в Python-файлах, включая скрипты в `examples`.
+
+```bash
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked mypy .
+```
+
+Те же проверки доступны через `make lint format-check typecheck`.
+
+### Модульные тесты
+
+По умолчанию pytest исключает тесты с маркером `integration`. Для этого запуска отдельная база данных не требуется.
+
+```bash
+uv run --locked --all-packages pytest packages services -q
+```
+
+### Полный набор тестов
+
+Для интеграционных тестов необходима [отдельная база PostgreSQL](packages/automl-db/README.md#тесты).
+Адрес базы с суффиксом `_test` задаётся в `AUTOML_TEST_DATABASE_URL` в корневом `.env`.
+В локальном окружении PostgreSQL и Redis запускаются следующей командой.
+
+```bash
+docker compose -f compose.db.yaml -f compose.redis.yaml up -d --wait db redis
+```
+
+База `automl_test` создаётся один раз.
+
+```bash
+docker compose -f compose.db.yaml exec -T db createdb -U automl automl_test
+```
+
+Параметр `-o addopts=` снимает фильтр из `pyproject.toml`, поэтому за один запуск выполняются и модульные, и интеграционные тесты.
+
+```bash
+uv run --locked --all-packages pytest -o addopts= packages services -q
 ```
 
 ## План разработки

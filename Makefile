@@ -2,7 +2,7 @@
 
 .DEFAULT_GOAL := help
 
-PATHS := services packages
+TEST_PATHS := services packages
 
 ARGS ?=
 
@@ -22,20 +22,20 @@ lock-check: ## Проверка синхронизированности зав�
 	uv lock --check
 
 lint: ## Запуск Ruff линтера
-	uv run ruff check $(PATHS)
+	uv run ruff check .
 
 format: ## Авто-форматирование
-	uv run ruff check --fix $(PATHS)
-	uv run ruff format $(PATHS)
+	uv run ruff check --fix .
+	uv run ruff format .
 
 format-check: ## Проверка форматирования без исправления
-	uv run ruff format --check $(PATHS)
+	uv run ruff format --check .
 
 typecheck: ## Запуск проверки типов mypy
-	uv run mypy $(PATHS)
+	uv run mypy .
 
 test: ## Запуск юнит-тестов
-	uv run pytest $(PATHS)
+	uv run pytest $(TEST_PATHS)
 
 check: ## Запуск всех проверок из Git хуков
 	uv run pre-commit run --all-files

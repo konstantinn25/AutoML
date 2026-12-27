@@ -1,13 +1,14 @@
-import json
-import sys
 import argparse
+import json
+from pathlib import Path
+
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from worker.automl_backend import train_model, evaluate_model
+from worker.automl_backend import evaluate_model, train_model
 
 
-# Чтение пути к архиву и параметров запуска для Student Dropout
-def parse_args():
+def parse_args() -> argparse.Namespace:
+    """Чтение пути к архиву и параметров запуска для Student Dropout."""
     parser = argparse.ArgumentParser()
     parser.add_argument("archive", help="Путь к архиву Student Dropout")
     parser.add_argument("model_path", nargs="?", help="Путь к сохранённой модели")
@@ -19,8 +20,8 @@ def parse_args():
 
 args = parse_args()
 
-with open(args.config, encoding="utf-8") as file:
-    scenario = json.load(file)
+with Path(args.config).open(encoding="utf-8") as config_file:
+    scenario = json.load(config_file)
 
 config = scenario["config"]
 settings = scenario["settings"]
