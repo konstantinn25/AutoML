@@ -1,3 +1,6 @@
+"""Обучение и оценка табличных моделей AutoGluon."""
+
+from pathlib import Path
 from typing import Any, cast
 
 import pandas as pd
@@ -40,7 +43,10 @@ def train_model(
     train_data: pd.DataFrame | str,
     config: dict[str, Any],
     tuning_data: pd.DataFrame | str | None = None,
+    *,
+    model_path: Path | None = None,
 ) -> TabularPredictor:
+    """Обучает модель в указанном каталоге или в стандартном каталоге AutoGluon."""
     if "time_limit" not in config:
         raise ValueError("В конфигурации отсутствует обязательный параметр time_limit.")
 
@@ -86,6 +92,7 @@ def train_model(
         fit_params["excluded_model_types"] = excluded
 
     predictor = TabularPredictor(
+        path=str(model_path) if model_path is not None else None,
         label=config["label"],
         problem_type=problem_type,
         eval_metric=eval_metric,
@@ -117,7 +124,21 @@ def evaluate_model(
     *,
     expected_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Загружает сохранённую модель для оценки на тестовой выборке."""
     predictor = TabularPredictor.load(model_path)
+    return evaluate_predictor(
+        predictor, test_data, settings, expected_config=expected_config
+    )
+
+
+def evaluate_predictor(
+    predictor: TabularPredictor,
+    test_data: pd.DataFrame | str,
+    settings: dict[str, Any],
+    *,
+    expected_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Оценивает уже обученную модель без повторной загрузки с диска."""
 
     if expected_config is not None:
         if predictor.label != expected_config["label"]:
