@@ -25,7 +25,7 @@ from automl_db.schemas import SplitSpec
 from automl_db.session import session_factory
 from data_analysis.dataset_analysis import profile_dataset
 from dotenv import dotenv_values
-from sklearn.metrics import (  # type: ignore[import-untyped]
+from sklearn.metrics import (
     accuracy_score,
     f1_score,
     log_loss,
@@ -33,7 +33,7 @@ from sklearn.metrics import (  # type: ignore[import-untyped]
     roc_auc_score,
     root_mean_squared_error,
 )
-from sklearn.model_selection import train_test_split  # type: ignore[import-untyped]
+from sklearn.model_selection import train_test_split
 from sqlalchemy.orm import Session, sessionmaker
 from worker.split_storage import prepare_files, resolve_key
 from worker.training_pipeline import run_training_job

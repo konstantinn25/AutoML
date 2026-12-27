@@ -1,16 +1,17 @@
 import sys
 from zipfile import ZipFile
+
 import pandas as pd
-from sklearn.metrics import precision_score, recall_score
-from sklearn.model_selection import train_test_split
-from worker.automl_backend import evaluate_model, train_model
 from automl_core.configuration_builder import build_base_config, build_settings
 from automl_core.training_request import TrainingRequest
 from data_analysis.dataset_tools import ConfigurationProfile
+from sklearn.metrics import precision_score, recall_score
+from sklearn.model_selection import train_test_split
+from worker.automl_backend import evaluate_model, train_model
 
 
-# Оценка риска трудностей с платежами и сравнение порогов на валидации
-def main(archive_path):
+def main(archive_path: str) -> None:
+    """Оценка риска трудностей с платежами и сравнение порогов на валидации."""
     label = "TARGET"
     features = [
         "NAME_CONTRACT_TYPE",
@@ -23,9 +24,11 @@ def main(archive_path):
         "DAYS_EMPLOYED",
     ]
 
-    with ZipFile(archive_path) as archive:
-        with archive.open("application_train.csv") as file:
-            df = pd.read_csv(file, usecols=["SK_ID_CURR", label, *features])
+    with (
+        ZipFile(archive_path) as archive,
+        archive.open("application_train.csv") as file,
+    ):
+        df = pd.read_csv(file, usecols=["SK_ID_CURR", label, *features])
 
     special_code = df["DAYS_EMPLOYED"].eq(365243)
     df["DAYS_EMPLOYED_SPECIAL"] = special_code
