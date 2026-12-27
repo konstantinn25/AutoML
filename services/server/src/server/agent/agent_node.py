@@ -5,6 +5,7 @@ from typing import Any, Protocol
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 
 from server.agent.prompts import SYSTEM_PROMPT
@@ -15,7 +16,7 @@ from server.agent.tools import INTERRUPTING_TOOLS
 class AgentNode(Protocol):
     """Интерфейс узла графа."""
 
-    def __call__(self, state: AgentState) -> dict[str, Any]: ...
+    def __call__(self, state: AgentState, config: RunnableConfig) -> dict[str, Any]: ...
 
 
 def make_agent_node(
@@ -27,10 +28,12 @@ def make_agent_node(
     Тулы фиксируются при создании узла: факты загружены до цикла и не меняются.
     """
 
-    bound = llm.bind_tools(list(tools))
+    llm_with_tools = llm.bind_tools(list(tools))
 
-    def agent_node(state: AgentState) -> dict[str, Any]:
+    def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         """Делает один шаг агента: вызов LLM; при исчерпании лимита - завершение"""
+        _ = config
+
         if state["iterations"] >= max_iterations:
             return {
                 "messages": [
@@ -50,7 +53,7 @@ def make_agent_node(
             for message in state["messages"]
         ]
 
-        response = bound.invoke([SystemMessage(content=SYSTEM_PROMPT), *clean])
+        response = llm_with_tools.invoke([SystemMessage(content=SYSTEM_PROMPT), *clean])
 
         # ask_user прерывает ход: оставляем ровно тот call, на который придёт ответ.
         interrupt = next(
