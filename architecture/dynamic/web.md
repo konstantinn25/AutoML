@@ -18,7 +18,7 @@ sequenceDiagram
     user ->> page: Нажимает «Новый диалог», выбирает файл
     page ->> server: POST /chat/dialogs
     alt режим PostgreSQL
-        server ->> server: Публикует исходник как POST /datasets
+        server ->> server: Публикует исходник как POST /api/v1/datasets
         server ->> db: Регистрирует загрузку, ставит задание профилирования
         server -->> page: Пока профиль не готов - панель запуска с ошибкой
         server ->> db: Открывает единственный диалог пары (user_id, dataset_id)
