@@ -105,7 +105,9 @@ def test_full_two_phase_flow(
     assert first.task.target == "label"
     assert first.tool_events[0].name == "submit_task"
 
-    updated = asyncio.run(dialog_service.confirm_task(None, dialog.dialog_id, TEST_USER_ID))
+    updated = asyncio.run(
+        dialog_service.confirm_task(None, dialog.dialog_id, TEST_USER_ID)
+    )
     assert updated.status == "configuring"
 
     record = datasets.get(None, TEST_DATASET_ID, TEST_USER_ID)

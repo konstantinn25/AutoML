@@ -10,7 +10,7 @@ from automl_db.schemas import (
     Metric,
     RegressionErrors,
 )
-from fastapi import APIRouter, Depends, Header, HTTPException, Path, Response
+from fastapi import APIRouter, Header, HTTPException, Path, Response
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -19,9 +19,8 @@ from pydantic import (
     JsonValue,
     ValidationError,
 )
-from sqlalchemy.orm import Session, sessionmaker
 
-from server.api.database import Db, Owner, get_factory
+from server.api.dependencies import DbFactory, DbSession, Owner
 from server.celery_client import create_celery_client
 from server.training_dispatch import DispatchUncertain, enqueue_training
 
@@ -44,7 +43,7 @@ JobId = Annotated[
 def read_training_status(
     job_id: JobId,
     owner: Owner,
-    db: Db,
+    db: DbSession,
 ) -> JobStatus:
     """Возвращает состояние собственного запуска по его номеру в PostgreSQL."""
     return training.get_job(db, owner, job_id)
@@ -72,7 +71,7 @@ def start_training(
     body: TrainingStart,
     response: Response,
     owner: Owner,
-    factory: Annotated[sessionmaker[Session], Depends(get_factory)],
+    factory: DbFactory,
     key: Annotated[
         str,
         Header(
@@ -145,9 +144,12 @@ class TrainingResults(BaseModel):
     summary="Получить результаты обучения",
     responses={409: {"description": "Результат не опубликован"}},
 )
-def read_training_results(job_id: JobId, owner: Owner, db: Db) -> TrainingResults:
+def read_training_results(
+    job_id: JobId, owner: Owner, db: DbSession
+) -> TrainingResults:
     """Возвращает только завершённый запуск текущего пользователя."""
     model, metrics, job = training.get_results(db, owner, job_id)
+
     return TrainingResults(
         job_id=job_id,
         configuration_id=job.configuration_id,
@@ -178,7 +180,7 @@ class PublishedModel(BaseModel):
 
 
 @router.get("/models", summary="Получить список опубликованных моделей")
-def read_models(owner: Owner, db: Db) -> list[PublishedModel]:
+def read_models(owner: Owner, db: DbSession) -> list[PublishedModel]:
     """Возвращает модели текущего пользователя, начиная с последней публикации."""
     return [
         PublishedModel(
