@@ -252,6 +252,56 @@ def test_migration_round_trip(engine: Engine) -> None:
         )
 
 
+def test_dialog_phase_migration(engine: Engine, factory: sessionmaker[Session]) -> None:
+    """Обновление и откат сохраняют историю нескольких чатов одного датасета."""
+    owner = _user(factory, "owner")
+    with factory.begin() as db:
+        _profile(db, owner, "data")
+        for key in ("first", "second"):
+            row = chats.open_chat(db, owner, key, "data")
+            chats.save_messages(db, owner, row.id, row.revision, [{"content": key}])
+
+    with engine.begin() as conn:
+        cfg = Config(str(ROOT / "alembic.ini"))
+        cfg.attributes["connection"] = conn
+        command.downgrade(cfg, "0001")
+        assert "phase" not in {
+            c["name"] for c in sa.inspect(conn).get_columns("chat_sessions")
+        }
+        command.upgrade(cfg, "head")
+
+    with factory.begin() as db:
+        for key in ("first", "second"):
+            row = chats.open_chat(db, owner, key, "data")
+            assert row.phase is None
+            assert chats.load_messages(db, owner, row.id) == [{"content": key}]
+
+
+def test_dialog_phase_constraints(factory: sessionmaker[Session]) -> None:
+    """Ограничения фаз действуют только для диалогов с указанной фазой."""
+    owner = _user(factory, "owner")
+    with factory.begin() as db:
+        _profile(db, owner, "data")
+        chats.open_chat(db, owner, "legacy", "data")
+        row = chats.open_chat(db, owner, "active", "data")
+        row.phase = "discussion"
+        chat_id = row.id
+
+    with factory.begin() as db:
+        chat = chats.get_chat(db, owner, chat_id)
+        assert chat.phase == "discussion"
+        chat.phase = "config_ready"
+
+    with pytest.raises(sa.exc.IntegrityError), factory.begin() as db:
+        chats.open_chat(db, owner, "duplicate", "data").phase = "training"
+    with pytest.raises(sa.exc.IntegrityError), factory.begin() as db:
+        chats.get_chat(db, owner, chat_id).phase = "invalid"
+    with pytest.raises(sa.exc.IntegrityError), factory.begin() as db:
+        chats.open_chat(db, owner, "unbound").phase = "discussion"
+    with factory() as db:
+        assert chats.get_chat(db, owner, chat_id).phase == "config_ready"
+
+
 def test_job_and_permissions(factory: sessionmaker[Session], tmp_path: Path) -> None:
     """Статусы, владелец, повтор запроса, данные и результаты."""
     user = _user(factory, "u")

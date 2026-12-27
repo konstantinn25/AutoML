@@ -242,11 +242,24 @@ class ChatSession(Base):
         sa.CheckConstraint(
             "split_id IS NULL OR dataset_id IS NOT NULL", name="ck_chat_binding"
         ),
+        sa.CheckConstraint(
+            "phase IS NULL OR (dataset_id IS NOT NULL AND phase IN "
+            "('discussion','awaiting_confirmation','configuring','config_ready','training'))",
+            name="ck_dialog_phase",
+        ),
+        sa.Index(
+            "uq_dialog_dataset",
+            "user_id",
+            "dataset_id",
+            unique=True,
+            postgresql_where=sa.text("phase IS NOT NULL"),
+        ),
         sa.Index("ix_chat_profile", "dataset_id", "split_id"),
     )
 
     id: Mapped[int] = mapped_column(sa.BigInteger, sa.Identity(), primary_key=True)
     user_id: Mapped[int] = mapped_column(sa.BigInteger, sa.ForeignKey("users.id"))
+    phase: Mapped[str | None] = mapped_column(sa.String(32))
     session_id: Mapped[str] = mapped_column(sa.Text)
     dataset_id: Mapped[str | None] = mapped_column(sa.String(128))
     split_id: Mapped[int | None] = mapped_column(sa.BigInteger)

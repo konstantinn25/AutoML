@@ -42,5 +42,5 @@ def make_engine(settings: DatabaseSettings | None = None) -> Engine:
 
 
 def session_factory(engine: Engine) -> sessionmaker[Session]:
-    """Используйте factory.begin() на каждую короткую операцию."""
+    """Создаёт фабрику сессий PostgreSQL."""
     return sessionmaker(engine, expire_on_commit=False)

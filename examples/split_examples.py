@@ -1,4 +1,4 @@
-"""Локальные примеры для четырёх подтверждённых постановок чекпоинта."""
+"""Примеры разбиения датасетов."""
 
 import argparse
 from datetime import datetime
@@ -81,7 +81,7 @@ def scenario(code: str, member: str | None = None) -> SplitPlan:
 
 
 def main() -> None:
-    """Запускается локально разработчиком с доступом к тестовым данным."""
+    """Создаёт выборки для выбранного сценария."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("code", choices=["SD-04", "AH-02", "DIA-01", "OL-01"])
     parser.add_argument("login")
