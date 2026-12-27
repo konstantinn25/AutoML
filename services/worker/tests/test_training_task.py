@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 from automl_core.training_queue import TRAINING_TASK, TrainingJobMessage
 from pydantic import ValidationError
+from worker import resources as worker_resources
 from worker import training_task
 
 
@@ -14,7 +15,7 @@ from worker import training_task
 def test_bad_id(monkeypatch: pytest.MonkeyPatch, job_id: object) -> None:
     """Неверный ID отклоняется до создания пула подключений."""
     resources = Mock()
-    monkeypatch.setattr(training_task, "_resources", resources)
+    monkeypatch.setattr(training_task, "process_resources", resources)
     with pytest.raises(ValueError, match="Недопустимый"):
         training_task.execute_training(job_id)
     resources.assert_not_called()
@@ -33,7 +34,9 @@ def test_registered_task(monkeypatch: pytest.MonkeyPatch, output: int | None) ->
     app = runpy.run_module("worker.celery_app")["app"]
     factory = Mock()
     root = Path("storage")
-    monkeypatch.setattr(training_task, "_resources", Mock(return_value=(factory, root)))
+    monkeypatch.setattr(
+        training_task, "process_resources", Mock(return_value=(factory, root))
+    )
     run = Mock(return_value=output)
     monkeypatch.setattr(training_task, "run_training_job", run)
     task = app.tasks[TRAINING_TASK]
@@ -45,7 +48,7 @@ def test_registered_task(monkeypatch: pytest.MonkeyPatch, output: int | None) ->
 def test_safe_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     """Исключение для backend не содержит исходного сообщения."""
     monkeypatch.setattr(
-        training_task, "_resources", Mock(return_value=(Mock(), Path()))
+        training_task, "process_resources", Mock(return_value=(Mock(), Path()))
     )
     monkeypatch.setattr(
         training_task, "run_training_job", Mock(side_effect=RuntimeError("private"))
@@ -58,15 +61,15 @@ def test_safe_failure(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_process_resources(monkeypatch: pytest.MonkeyPatch) -> None:
     """Проверяет переиспользование пула только внутри одного процесса."""
     make = Mock()
-    monkeypatch.setattr(training_task, "make_engine", make)
-    monkeypatch.setattr(training_task, "DatabaseSettings", Mock())
-    monkeypatch.setattr(training_task, "session_factory", Mock())
-    training_task._resources.cache_clear()
+    monkeypatch.setattr(worker_resources, "make_engine", make)
+    monkeypatch.setattr(worker_resources, "DatabaseSettings", Mock())
+    monkeypatch.setattr(worker_resources, "session_factory", Mock())
+    worker_resources.process_resources.cache_clear()
     try:
-        first = training_task._resources(11)
-        assert training_task._resources(11) is first
+        first = worker_resources.process_resources(11)
+        assert worker_resources.process_resources(11) is first
         assert make.call_count == 1
-        training_task._resources(12)
+        worker_resources.process_resources(12)
         assert make.call_count == 2
     finally:
-        training_task._resources.cache_clear()
+        worker_resources.process_resources.cache_clear()

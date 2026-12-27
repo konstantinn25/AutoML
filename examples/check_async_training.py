@@ -134,12 +134,12 @@ def isolated_worker(factory: sessionmaker[Session], root: Path) -> Iterator[str]
             process.wait()
 
 
-def queue_client(queue: str) -> Celery:
+def queue_client(queue: str, task: str = TRAINING_TASK) -> Celery:
     """Направляет реальные задачи только в очередь проверки."""
     client = create_celery_client()
-    client.conf.task_routes = {TRAINING_TASK: {"queue": queue}}
+    client.conf.task_routes = {task: {"queue": queue}}
     client.conf.task_default_queue = queue
-    if client.amqp.router.route({}, TRAINING_TASK)["queue"].name != queue:
+    if client.amqp.router.route({}, task)["queue"].name != queue:
         raise RuntimeError("Неверная очередь")
     return client
 
