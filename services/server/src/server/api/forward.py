@@ -1,14 +1,12 @@
 """Предсказание для одной строки и сохранение личной истории."""
 
-from typing import Annotated
-
 from automl_db.history import record_prediction
 from automl_db.schemas import ForwardRequest, ForwardResponse
 from automl_db.training import get_model
 from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
-from server.api.dependencies import DbSession, Owner
+from server.api.dependencies import DbFactory, Owner
 from server.celery_client import create_celery_client
 from server.prediction_dispatch import (
     InvalidFeatures,
@@ -34,15 +32,16 @@ router = APIRouter(tags=["Предсказания"])
 def forward(
     body: ForwardRequest,
     owner: Owner,
-    db: DbSession,
+    factory: DbFactory,
 ) -> ForwardResponse:
     """Для прогноза нужны model_id из GET /models и значения всех входных признаков."""
-    _ = get_model(db, owner, body.model_id)
-
     try:
         client = create_celery_client()
     except ValidationError:
         raise HTTPException(503, "Очередь предсказаний не настроена") from None
+
+    with factory.begin() as db:
+        _ = get_model(db, owner, body.model_id)
 
     with client:
         try:
@@ -56,6 +55,7 @@ def forward(
 
     response = ForwardResponse(model_id=body.model_id, **result.model_dump())
 
-    _ = record_prediction(db, owner, body.model_id, result)
+    with factory.begin() as db:
+        _ = record_prediction(db, owner, body.model_id, result)
 
     return response

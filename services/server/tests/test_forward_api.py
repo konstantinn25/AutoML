@@ -1,28 +1,47 @@
 """Контракт POST /forward без внешних сервисов."""
 
+from typing import NamedTuple
 from unittest.mock import MagicMock
 
 import pytest
-from automl_db import training
 from fastapi.testclient import TestClient
 from server.api import forward
-from server.api.database import current_user, get_factory
+from server.api.dependencies import get_db_factory, get_owner
 from server.main import create_app
 
 BODY = {"model_id": 15, "features": {"area": 70}}
 
 
+class Api(NamedTuple):
+    """Приложение вместе с подменёнными границами: база, история, брокер, модель."""
+
+    client: TestClient
+    factory: MagicMock
+    record: MagicMock
+    broker: MagicMock
+    get_model: MagicMock
+
+
 @pytest.fixture
-def api(monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, MagicMock, MagicMock]:
-    """Создаёт приложение с отдельными зависимостями запроса."""
+def api(monkeypatch: pytest.MonkeyPatch) -> Api:
+    """Создаёт приложение с подменёнными владельцем, фабрикой транзакций и брокером."""
     app = create_app()
     factory = MagicMock()
-    app.dependency_overrides[current_user] = lambda: 7
-    app.dependency_overrides[get_factory] = lambda: factory
-    monkeypatch.setattr(training, "get_model", MagicMock())
+    app.dependency_overrides[get_owner] = lambda: 7
+    app.dependency_overrides[get_db_factory] = lambda: factory
+    get_model = MagicMock()
+    monkeypatch.setattr(forward, "get_model", get_model)
+    record = MagicMock()
+    monkeypatch.setattr(forward, "record_prediction", record)
     broker = MagicMock()
     monkeypatch.setattr(forward, "create_celery_client", lambda: broker)
-    return TestClient(app), factory, broker
+    return Api(
+        client=TestClient(app),
+        factory=factory,
+        record=record,
+        broker=broker,
+        get_model=get_model,
+    )
 
 
 def test_requires_auth() -> None:
@@ -44,60 +63,53 @@ def test_requires_auth() -> None:
         {"return_probabilities": 1},
     ],
 )
-def test_bad_request(
-    api: tuple[TestClient, MagicMock, MagicMock], changes: dict[str, object]
-) -> None:
+def test_bad_request(api: Api, changes: dict[str, object]) -> None:
     """Ошибочный запрос отклоняется до поиска модели и отправки в очередь."""
-    client, factory, broker = api
-    assert client.post("/forward", json={**BODY, **changes}).status_code == 422
-    factory.assert_not_called()
-    broker.send_task.assert_not_called()
+    assert api.client.post("/forward", json={**BODY, **changes}).status_code == 422
+    api.factory.assert_not_called()
+    api.get_model.assert_not_called()
+    api.broker.send_task.assert_not_called()
+    api.record.assert_not_called()
 
 
-def test_no_queue(
-    api: tuple[TestClient, MagicMock, MagicMock], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Неверные настройки Redis не попадают в ответ."""
+def test_no_queue(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Неверные настройки Redis не попадают в ответ и не трогают базу."""
     from server.celery_client import create_celery_client
 
-    client, factory, _ = api
     monkeypatch.setenv("AUTOML_REDIS_HOST", "secret/host")
     monkeypatch.setattr(forward, "create_celery_client", create_celery_client)
-    response = client.post("/forward", json=BODY)
+    response = api.client.post("/forward", json=BODY)
     assert response.status_code == 503
     assert "secret" not in response.text
-    factory.begin.assert_not_called()
+    api.factory.begin.assert_not_called()
+    api.record.assert_not_called()
 
 
-def test_no_broker(api: tuple[TestClient, MagicMock, MagicMock]) -> None:
-    """При сбое публикации история не меняется."""
-    client, factory, broker = api
-    broker.send_task.side_effect = ConnectionError("secret")
-    response = client.post("/forward", json=BODY)
+def test_no_broker(api: Api) -> None:
+    """При сбое публикации соединение с базой освобождено, а история не меняется."""
+    api.broker.send_task.side_effect = ConnectionError("secret")
+    response = api.client.post("/forward", json=BODY)
     assert response.status_code == 503
     assert "secret" not in response.text
-    factory.begin.assert_not_called()
+    api.factory.begin.assert_called_once()
+    api.factory.begin.return_value.__exit__.assert_called_once()
+    api.record.assert_not_called()
 
 
-def test_plain_prediction(
-    api: tuple[TestClient, MagicMock, MagicMock], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Ожидание прогноза не удерживает соединение с базой."""
-    from automl_db import history
-
-    client, factory, broker = api
-    record = MagicMock()
-    monkeypatch.setattr(history, "record_prediction", record)
+def test_plain_prediction(api: Api) -> None:
+    """Ожидание прогноза не удерживает соединение с базой, история пишется после."""
 
     def reply(**_kwargs: object) -> dict[str, int]:
-        factory.return_value.__exit__.assert_called_once()
-        factory.begin.assert_not_called()
+        api.factory.begin.return_value.__exit__.assert_called_once()
+        api.factory.begin.assert_called_once()
         return {"prediction": 245000}
 
-    broker.send_task.return_value.get.side_effect = reply
-    response = client.post("/forward", json=BODY)
+    api.broker.send_task.return_value.get.side_effect = reply
+    response = api.client.post("/forward", json=BODY)
     assert response.status_code == 200
     assert response.json() == {"model_id": 15, "prediction": 245000}
-    assert broker.send_task.call_args.kwargs["kwargs"]["message"]["user_id"] == 7
-    record.assert_called_once()
-    assert record.call_args.args[1:3] == (7, 15)
+    assert api.broker.send_task.call_args.kwargs["kwargs"]["message"]["user_id"] == 7
+    api.get_model.assert_called_once()
+    assert api.get_model.call_args.args[1:3] == (7, 15)
+    api.record.assert_called_once()
+    assert api.record.call_args.args[1:3] == (7, 15)

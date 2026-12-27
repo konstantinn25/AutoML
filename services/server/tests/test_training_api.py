@@ -9,7 +9,7 @@ from automl_db.errors import NotFound
 from automl_db.schemas import JobStatus
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from server.api.database import current_user, get_session
+from server.api.dependencies import get_db_factory, get_owner, get_session
 from server.main import create_app
 from sqlalchemy.orm import Session
 
@@ -18,8 +18,9 @@ from sqlalchemy.orm import Session
 def api() -> FastAPI:
     """Подменяет только зависимости конкретного приложения."""
     app = create_app()
-    app.dependency_overrides[current_user] = lambda: 7
+    app.dependency_overrides[get_owner] = lambda: 7
     app.dependency_overrides[get_session] = lambda: Mock(spec=Session)
+    app.dependency_overrides[get_db_factory] = lambda: Mock()
     return app
 
 
@@ -88,9 +89,7 @@ def test_bad_start(
 ) -> None:
     """Некорректный запрос отклоняется до создания клиента очереди."""
     from server.api import training as routes
-    from server.api.database import get_factory
 
-    api.dependency_overrides[get_factory] = lambda: Mock()
     create = Mock()
     monkeypatch.setattr(routes, "create_celery_client", create)
     headers = {} if key is None else {"Idempotency-Key": key}
@@ -111,9 +110,7 @@ def test_start_unconfigured(api: FastAPI, monkeypatch: pytest.MonkeyPatch) -> No
     """Ошибки настройки очереди не раскрывают содержимое окружения."""
     from automl_core.training_queue import QueueSettings
     from server.api import training as routes
-    from server.api.database import get_factory
 
-    api.dependency_overrides[get_factory] = lambda: Mock()
     monkeypatch.setattr(
         routes, "create_celery_client", lambda: QueueSettings(host="bad/host")
     )

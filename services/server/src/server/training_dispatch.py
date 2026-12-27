@@ -26,18 +26,18 @@ def enqueue_training(
     configuration_id: int,
     idempotency_key: str,
 ) -> JobReceipt:
-    """Регистрирует запуск и публикует только новое задание."""
+    """Регистрирует запуск и публикует только новое задание после фиксации."""
     task_id = str(uuid4())
+
     with factory.begin() as db:
         receipt = training.create_job(
             db, user_id, configuration_id, idempotency_key, celery_task_id=task_id
         )
-        message = TrainingJobMessage(job_id=receipt.job_id)
 
     if not receipt.created:
         return receipt
 
-    _publish(client, message, task_id)
+    _publish(client, TrainingJobMessage(job_id=receipt.job_id), task_id)
     return receipt
 
 
