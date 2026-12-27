@@ -5,6 +5,8 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -18,6 +20,7 @@ from automl_core.training_request import TrainingRequest
 from automl_db import chats, configurations, datasets, training
 from automl_db.models import TrainingJob
 from automl_db.schemas import JobReceipt, SplitSpec
+from celery import Celery
 from check_training import CASES, isolated_db, run
 from data_analysis.dataset_analysis import profile_dataset
 from server.celery_client import create_celery_client
@@ -85,16 +88,9 @@ def prepare(factory: sessionmaker[Session], tmp_path: Path) -> tuple[int, int]:
     return user, cid
 
 
-def dispatch_training(
-    factory: sessionmaker[Session],
-    root: Path,
-    user: int,
-    cid: int,
-    *,
-    recover: bool = False,
-    timeout: int = 120,
-) -> tuple[int, int, str]:
-    """Отправляет подтверждённую конфигурацию в отдельную очередь и сверяет результат."""
+@contextmanager
+def isolated_worker(factory: sessionmaker[Session], root: Path) -> Iterator[str]:
+    """Запускает worker для одной временной схемы и уникальной очереди."""
     with factory() as db:
         schema = db.scalar(sa.text("select current_schema()"))
         url = db.connection().engine.url
@@ -126,81 +122,100 @@ def dispatch_training(
         queue,
         "--loglevel=INFO",
     ]
-    with create_celery_client() as client:
-        client.conf.task_routes = {TRAINING_TASK: {"queue": queue}}
-        client.conf.task_default_queue = queue
-        if client.amqp.router.route({}, TRAINING_TASK)["queue"].name != queue:
-            raise RuntimeError("Неверная очередь")
-        process = subprocess.Popen(command, env=env)
+    process = subprocess.Popen(command, env=env)
+    try:
+        yield queue
+    finally:
+        process.terminate()
         try:
+            process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
-            def submit() -> JobReceipt:
-                return enqueue_training(
+
+def queue_client(queue: str) -> Celery:
+    """Направляет реальные задачи только в очередь проверки."""
+    client = create_celery_client()
+    client.conf.task_routes = {TRAINING_TASK: {"queue": queue}}
+    client.conf.task_default_queue = queue
+    if client.amqp.router.route({}, TRAINING_TASK)["queue"].name != queue:
+        raise RuntimeError("Неверная очередь")
+    return client
+
+
+def dispatch_training(
+    factory: sessionmaker[Session],
+    root: Path,
+    user: int,
+    cid: int,
+    *,
+    recover: bool = False,
+    timeout: int = 120,
+) -> tuple[int, int, str]:
+    """Отправляет подтверждённую конфигурацию в отдельную очередь и сверяет результат."""
+    with isolated_worker(factory, root) as queue, queue_client(queue) as client:
+
+        def submit() -> JobReceipt:
+            return enqueue_training(
+                factory,
+                client,
+                user_id=user,
+                configuration_id=cid,
+                idempotency_key="demo",
+            )
+
+        if recover:
+            try:
+                with patch.object(client, "send_task", side_effect=TimeoutError()):
+                    submit()
+            except DispatchUncertain as error:
+                if not redispatch_training(
                     factory,
                     client,
                     user_id=user,
-                    configuration_id=cid,
-                    idempotency_key="demo",
-                )
-
-            if recover:
-                try:
-                    with patch.object(client, "send_task", side_effect=TimeoutError()):
-                        submit()
-                except DispatchUncertain as error:
-                    if not redispatch_training(
-                        factory,
-                        client,
-                        user_id=user,
-                        job_id=error.job_id,
-                        expected_task_id=error.task_id,
-                    ):
-                        raise RuntimeError("Не удалось повторить отправку") from error
-                    job_id = error.job_id
-                    print("Повторная отправка после имитации таймаута выполнена")
-                else:
-                    raise RuntimeError("Ожидалась ошибка отправки")
-            else:
-                first = submit()
-                if not first.created:
-                    raise RuntimeError("Запуск уже существовал")
-                job_id = first.job_id
-            second = submit()
-            if second.created or job_id != second.job_id:
-                raise RuntimeError("Повторный запрос создал другое задание")
-            with factory() as db:
-                task_id = db.scalar(
-                    sa.select(TrainingJob.celery_task_id).where(
-                        TrainingJob.id == job_id, TrainingJob.user_id == user
-                    )
-                )
-            if not task_id:
-                raise RuntimeError("Нет ID задачи Celery")
-            result = client.AsyncResult(task_id)
-            mid = result.get(timeout=timeout)
-            result.forget()
-            with factory() as db:
-                model, metrics, job = training.get_results(db, user, job_id)
-                if (
-                    type(mid) is not int
-                    or model.id != mid
-                    or not metrics
-                    or job.status != "completed"
-                    or len(training.list_models(db, user)) != 1
-                    or not resolve_key(root, model.model_path).is_dir()
+                    job_id=error.job_id,
+                    expected_task_id=error.task_id,
                 ):
-                    raise RuntimeError("Не удалось подтвердить результат обучения")
-                print(
-                    f"OK: job_id={job.id}, status={job.status}, model_id={mid}, метрик={len(metrics)}, моделей=1"
+                    raise RuntimeError("Не удалось повторить отправку") from error
+                job_id = error.job_id
+                print("Повторная отправка после имитации таймаута выполнена")
+            else:
+                raise RuntimeError("Ожидалась ошибка отправки")
+        else:
+            first = submit()
+            if not first.created:
+                raise RuntimeError("Запуск уже существовал")
+            job_id = first.job_id
+        second = submit()
+        if second.created or job_id != second.job_id:
+            raise RuntimeError("Повторный запрос создал другое задание")
+        with factory() as db:
+            task_id = db.scalar(
+                sa.select(TrainingJob.celery_task_id).where(
+                    TrainingJob.id == job_id, TrainingJob.user_id == user
                 )
-                return job_id, mid, task_id
-        finally:
-            process.terminate()
-            try:
-                process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            )
+        if not task_id:
+            raise RuntimeError("Нет ID задачи Celery")
+        result = client.AsyncResult(task_id)
+        mid = result.get(timeout=timeout)
+        result.forget()
+        with factory() as db:
+            model, metrics, job = training.get_results(db, user, job_id)
+            if (
+                type(mid) is not int
+                or model.id != mid
+                or not metrics
+                or job.status != "completed"
+                or len(training.list_models(db, user)) != 1
+                or not resolve_key(root, model.model_path).is_dir()
+            ):
+                raise RuntimeError("Не удалось подтвердить результат обучения")
+            print(
+                f"OK: job_id={job.id}, status={job.status}, model_id={mid}, метрик={len(metrics)}, моделей=1"
+            )
+            return job_id, mid, task_id
 
 
 if __name__ == "__main__":

@@ -619,6 +619,7 @@ def test_failures_and_rollback(factory: sessionmaker[Session], tmp_path: Path) -
     ("regression", "include_tables"), [(False, True), (False, False), (True, True)]
 )
 def test_real_autogluon_roundtrip(
+    engine: Engine,
     factory: sessionmaker[Session],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -734,6 +735,25 @@ def test_real_autogluon_roundtrip(
             assert stored.report["leaderboard"]
             assert stored.report["feature_importance"]
 
+    with _client(engine) as client:
+        response = client.get(f"/training/{job}/results", headers=_auth(user))
+        assert response.status_code == 200
+        data = response.json()
+        assert data["model_id"] == model_id
+        assert data["metrics"] == [m.model_dump(mode="json") for m in metrics]
+        report = data["report"]
+        assert bool(report["feature_importance"]) == include_tables
+        assert bool(report["leaderboard"]) == include_tables
+        analysis = report["error_analysis"]
+        assert analysis["rows"] == len(test)
+        if regression:
+            assert analysis["bias"] == pytest.approx(float(errors.mean()))
+            assert analysis["p90_absolute_error"] == pytest.approx(
+                float(errors.abs().quantile(0.9))
+            )
+        else:
+            assert analysis["error_rate"] == pytest.approx(1 - score)
+
 
 def test_training_directory_conflict(
     factory: sessionmaker[Session], tmp_path: Path
@@ -795,6 +815,7 @@ def test_training_publication_rollback(
     user = _user(factory, "rollback_fit")
     job = _job(factory, tmp_path, user, "rollback")
     predictor = Mock(path=tmp_path / "models" / str(job) / "predictor")
+    predictor.predict.return_value = pd.Series([1, 0] * 15)
     monkeypatch.setattr(
         training_pipeline,
         "train_model",
@@ -1310,3 +1331,205 @@ def test_timeout_after_delivery(factory: sessionmaker[Session], tmp_path: Path) 
     with factory() as db:
         assert training.get_job(db, owner, error.job_id).status == "completed"
         assert len(training.list_models(db, owner)) == 1
+
+
+def test_training_status_owner(
+    engine: Engine, factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Чужой номер запуска не раскрывает его наличие или статус."""
+    owner = _user(factory, "owner")
+    other = _user(factory, "visitor")
+    job = _job(factory, tmp_path, owner, "status")
+    path = f"/training/{job}"
+    with _client(engine) as client:
+        response = client.get(path, headers=_auth(owner))
+        assert response.status_code == 200
+        assert response.json()["id"] == job
+        assert response.json()["status"] == "pending"
+        denied = client.get(path, headers=_auth(other))
+        missing = client.get(f"/training/{job + 1}", headers=_auth(owner))
+        assert denied.status_code == missing.status_code == 404
+        assert denied.json() == missing.json()
+        assert client.get(path, headers=_auth(owner, seconds=-60)).status_code == 401
+        _finish(factory, tmp_path, job)
+        assert client.get(path, headers=_auth(owner)).json()["status"] == "completed"
+
+
+def test_training_start_api(
+    engine: Engine,
+    factory: sessionmaker[Session],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Настоящие JWT и PostgreSQL, подменена только отправка в Celery."""
+    from unittest.mock import MagicMock
+
+    from automl_core.training_queue import TRAINING_TASK
+    from server.api import training as routes
+
+    broker = MagicMock()
+    monkeypatch.setattr(routes, "create_celery_client", lambda: broker)
+    owner = _user(factory, "starter")
+    other = _user(factory, "other")
+    sid = _prepare(factory, tmp_path, owner, "start")
+    with factory.begin() as db:
+        cid = _draft(db, owner, "start", sid)
+    body = {"configuration_id": cid}
+    headers = {**_auth(owner), "Idempotency-Key": "first"}
+    with _client(engine) as client:
+        assert client.post("/training", json=body, headers=headers).status_code == 409
+        with factory.begin() as db:
+            configurations.confirm_configuration(db, owner, cid)
+        denied = client.post(
+            "/training", json=body, headers={**headers, **_auth(other)}
+        )
+        assert denied.status_code == 404
+        broker.send_task.assert_not_called()
+
+        first = client.post("/training", json=body, headers=headers)
+        assert first.status_code == 202
+        job = first.json()["job_id"]
+        assert first.json() == {"job_id": job, "created": True}
+        assert first.headers["location"] == f"/training/{job}"
+        assert (
+            client.get(first.headers["location"], headers=headers).json()["status"]
+            == "pending"
+        )
+        repeat = client.post("/training", json=body, headers=headers)
+        assert repeat.status_code == 200
+        assert repeat.json() == {"job_id": job, "created": False}
+        broker.send_task.assert_called_once()
+        assert broker.send_task.call_args.args == (TRAINING_TASK,)
+        assert broker.send_task.call_args.kwargs["kwargs"] == {"job_id": job}
+
+        broker.send_task.side_effect = TimeoutError("private-error")
+        headers["Idempotency-Key"] = "second"
+        failed = client.post("/training", json=body, headers=headers)
+        assert failed.status_code == 503
+        assert "private-error" not in failed.text
+        pending = failed.json()["detail"]["job_id"]
+        assert pending != job
+        assert failed.headers["location"] == f"/training/{pending}"
+        assert (
+            client.get(f"/training/{pending}", headers=headers).json()["status"]
+            == "pending"
+        )
+        again = client.post("/training", json=body, headers=headers)
+        assert again.json() == {"job_id": pending, "created": False}
+        assert broker.send_task.call_count == 2
+
+
+def test_training_results_owner(
+    engine: Engine, factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Результаты видны только владельцу и только после публикации."""
+    owner = _user(factory, "author")
+    other = _user(factory, "reader")
+    job = _job(factory, tmp_path, owner, "results")
+    path = f"/training/{job}/results"
+    headers = _auth(owner)
+    with _client(engine) as client:
+        assert client.get(path, headers=headers).status_code == 409
+        model = _finish(factory, tmp_path, job)
+        denied = client.get(path, headers=_auth(other))
+        missing = client.get(f"/training/{job + 1}/results", headers=headers)
+        assert denied.status_code == missing.status_code == 404
+        assert denied.json() == missing.json()
+        response = client.get(path, headers=headers)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["job_id"] == job
+        assert data["model_id"] == model
+        assert data["model_name"] == "demo"
+        assert data["report"]["error_analysis"] is None
+        assert "model_path" not in data and "celery_task_id" not in data
+
+
+def test_training_results_unpublished(
+    engine: Engine, factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Во время обучения и после сбоя нет опубликованного результата."""
+    owner = _user(factory, "runner")
+    job = _job(factory, tmp_path, owner, "unpublished")
+    path = f"/training/{job}/results"
+    headers = _auth(owner)
+    with factory.begin() as db:
+        assert training.claim_job(db, job)
+    with _client(engine) as client:
+        assert client.get(path, headers=headers).status_code == 409
+        with factory.begin() as db:
+            training.fail_job(db, job, "Обучение прервано")
+        assert client.get(path, headers=headers).status_code == 409
+        status = client.get(f"/training/{job}", headers=headers).json()
+        assert status["status"] == "failed"
+        assert status["error_message"] == "Обучение прервано"
+
+
+def test_models_owner(
+    engine: Engine, factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Проверяет публикацию, изоляцию пользователей и связь модели с отчётом."""
+    owner = _user(factory, "model_owner")
+    other = _user(factory, "another_owner")
+    headers = _auth(owner)
+    job = _job(factory, tmp_path, owner, "first")
+    with _client(engine) as client:
+        empty = client.get("/models", headers=headers)
+        assert empty.status_code == 200 and empty.json() == []
+        first = _finish(factory, tmp_path, job)
+        with factory.begin() as db:
+            cfg = training.get_job(db, owner, job).configuration_id
+            next_job = training.create_job(db, owner, cfg, "again").job_id
+        second = _finish(factory, tmp_path, next_job)
+        foreign = _finish(factory, tmp_path, _job(factory, tmp_path, other, "foreign"))
+        response = client.get(f"/models?user_id={other}", headers=headers)
+        assert response.status_code == 200
+        models = response.json()
+        assert [(m["model_id"], m["job_id"]) for m in models] == [
+            (second, next_job),
+            (first, job),
+        ]
+        assert [c["name"] for c in models[0]["feature_schema"]] == ["z", "a"]
+        report = client.get(f"/training/{models[0]['job_id']}/results", headers=headers)
+        assert report.json()["model_id"] == second
+        theirs = client.get("/models", headers=_auth(other))
+        assert [m["model_id"] for m in theirs.json()] == [foreign]
+        assert (
+            client.get("/models", headers=_auth(owner, seconds=-60)).status_code == 401
+        )
+
+
+def test_training_partial_leaderboard(
+    factory: sessionmaker[Session], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Если нет score_val, сохраняется только исходная метрика для test."""
+    from unittest.mock import Mock
+
+    from worker import training_pipeline
+
+    owner = _user(factory, "partial")
+    job = _job(factory, tmp_path, owner, "partial")
+    predictor = Mock(path=tmp_path / "models" / str(job) / "predictor")
+    predictor.predict.return_value = pd.Series([1, 0] * 15)
+    convert = predictor.eval_metric.convert_score_to_original
+    convert.side_effect = lambda scores: -scores
+    table = pd.DataFrame({"model": ["RF"], "score_test": [-0.25]})
+    evaluation = {
+        "model": "RF",
+        "metric": "log_loss",
+        "value": 0.25,
+        "leaderboard": table,
+    }
+    monkeypatch.setattr(training_pipeline, "train_model", Mock(return_value=predictor))
+    monkeypatch.setattr(
+        training_pipeline, "evaluate_predictor", Mock(return_value=evaluation)
+    )
+
+    mid = run_training_job(factory, tmp_path, job)
+    with factory() as db:
+        model, _, stored = training.get_results(db, owner, job)
+        assert model.id == mid
+        assert stored.report is not None
+        assert stored.report["leaderboard"] == [{"model": "RF", "score_test": 0.25}]
+    convert.assert_called_once()
+    assert table["score_test"].tolist() == [-0.25]
