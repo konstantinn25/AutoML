@@ -9,6 +9,8 @@ from .datasets import get_dataset, get_facts
 from .errors import Conflict, NotFound
 from .models import ChatSession, Message, User
 
+_CHAT_STATUSES = ("discussion", "awaiting_confirmation", "configuring")
+
 
 def create_user(db: Session, login: str, password_hash: str) -> int:
     """Регистрирует готовый хеш. Значение пароля здесь не обрабатывается."""
@@ -46,21 +48,42 @@ def get_chat(
     return chat
 
 
+def find_chat_by_dialog_id(db: Session, dialog_id: str) -> ChatSession | None:
+    """Ищет диалог по публичному ID; владельца проверяет вызывающий код."""
+    if not dialog_id.strip():
+        return None
+
+    return db.scalars(
+        select(ChatSession).where(ChatSession.session_id == dialog_id)
+    ).first()
+
+
 def open_chat(
     db: Session,
     user_id: int,
     session_id: str,
     dataset_id: str | None = None,
     split_id: int | None = None,
+    *,
+    status: str = "discussion",
 ) -> ChatSession:
     """Открывает свой диалог, допускает первое закрепление выборок."""
     if not session_id.strip() or len(session_id) > 256:
         raise ValueError("Недопустимый ID чата")
+
+    _ = _check_status(status)
+
     if dataset_id is not None:
-        get_dataset(db, user_id, dataset_id)
-    db.execute(
+        _ = get_dataset(db, user_id, dataset_id)
+
+    _ = db.execute(
         insert(ChatSession)
-        .values(user_id=user_id, session_id=session_id, dataset_id=dataset_id)
+        .values(
+            user_id=user_id,
+            session_id=session_id,
+            dataset_id=dataset_id,
+            status=status,
+        )
         .on_conflict_do_nothing(
             index_elements=[ChatSession.user_id, ChatSession.session_id]
         )
@@ -80,6 +103,32 @@ def open_chat(
         chat.split_id = split_id
         chat.revision += 1
         db.flush()
+    return chat
+
+
+def update_chat_status(
+    db: Session,
+    user_id: int,
+    chat_id: int,
+    status: str,
+    *,
+    split_id: int | None = None,
+) -> ChatSession:
+    """Заменяет фазу сессии под блокировкой; закрепляет готовую версию выборок."""
+    _ = _check_status(status)
+
+    chat = get_chat(db, user_id, chat_id, lock=True)
+    chat.status = status
+
+    if split_id is not None and split_id != chat.split_id:
+        if chat.dataset_id is None:
+            raise Conflict("У диалога нет датасета для закрепления выборок")
+
+        _ = get_facts(db, user_id, chat.dataset_id, split_id)
+
+        chat.split_id = split_id
+
+    db.flush()
     return chat
 
 
@@ -126,3 +175,11 @@ def save_messages(
     )
     db.flush()
     return value
+
+
+def _check_status(status: str) -> str:
+    """Разрешает только фазы двухфазного цикла агента."""
+    if status not in _CHAT_STATUSES:
+        raise ValueError("Недопустимый статус сессии")
+
+    return status

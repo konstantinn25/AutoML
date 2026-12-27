@@ -19,6 +19,8 @@ def register_dataset(
     size_bytes: int,
     *,
     dataset_id: str | None = None,
+    sep: str | None = None,
+    member: str | None = None,
 ) -> Dataset:
     """Регистрирует загрузку. Пользовательское имя не используется в ключе."""
 
@@ -31,12 +33,18 @@ def register_dataset(
         or "." not in original_name
     ):
         raise ValueError("Нужны допустимый идентификатор и непустой CSV или ZIP")
+    if sep is not None and sep not in {",", ";", "\t"}:
+        raise ValueError("Недопустимый разделитель CSV")
+    if member is not None and not member.strip():
+        raise ValueError("Имя таблицы ZIP не может быть пустым")
     row = Dataset(
         id=key,
         user_id=user_id,
         original_name=original_name,
         size_bytes=size_bytes,
         source_path=f"datasets/{key}/original/source.{ext}",
+        sep=sep,
+        member=member,
     )
     db.add(row)
     db.flush()

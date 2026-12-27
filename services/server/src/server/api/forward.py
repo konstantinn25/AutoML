@@ -2,13 +2,13 @@
 
 from typing import Annotated
 
-from automl_db import history, training
+from automl_db.history import record_prediction
 from automl_db.schemas import ForwardRequest, ForwardResponse
-from fastapi import APIRouter, Depends, HTTPException
+from automl_db.training import get_model
+from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
-from sqlalchemy.orm import Session, sessionmaker
 
-from server.api.database import Owner, get_factory
+from server.api.dependencies import DbSession, Owner
 from server.celery_client import create_celery_client
 from server.prediction_dispatch import (
     InvalidFeatures,
@@ -34,11 +34,10 @@ router = APIRouter(tags=["Предсказания"])
 def forward(
     body: ForwardRequest,
     owner: Owner,
-    factory: Annotated[sessionmaker[Session], Depends(get_factory)],
+    db: DbSession,
 ) -> ForwardResponse:
     """Для прогноза нужны model_id из GET /models и значения всех входных признаков."""
-    with factory() as db:
-        training.get_model(db, owner, body.model_id)
+    _ = get_model(db, owner, body.model_id)
 
     try:
         client = create_celery_client()
@@ -56,6 +55,7 @@ def forward(
             raise HTTPException(503, "Сервис предсказаний недоступен") from None
 
     response = ForwardResponse(model_id=body.model_id, **result.model_dump())
-    with factory.begin() as db:
-        history.record_prediction(db, owner, body.model_id, result)
+
+    _ = record_prediction(db, owner, body.model_id, result)
+
     return response

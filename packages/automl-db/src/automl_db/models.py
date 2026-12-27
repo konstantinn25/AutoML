@@ -54,6 +54,10 @@ class Dataset(Base):
         ),
         sa.UniqueConstraint("id", "user_id", name="uq_datasets_owner"),
         sa.CheckConstraint(
+            "sep IS NULL OR sep IN (',', ';', chr(9))",
+            name="ck_datasets_sep",
+        ),
+        sa.CheckConstraint(
             (
                 "(profile_status = 'failed'"
                 " AND error_message IS NOT NULL"
@@ -73,6 +77,8 @@ class Dataset(Base):
     original_name: Mapped[str] = mapped_column(sa.Text)
     source_path: Mapped[str] = mapped_column(sa.Text, unique=True)
     size_bytes: Mapped[int] = mapped_column(sa.BigInteger)
+    sep: Mapped[str | None] = mapped_column(sa.String(1))
+    member: Mapped[str | None] = mapped_column(sa.Text)
     profile_status: Mapped[str] = mapped_column(
         sa.String(12), server_default=sa.text("'pending'")
     )
@@ -227,6 +233,10 @@ class ChatSession(Base):
             "length(trim(session_id)) > 0", name="ck_chat_sessions_session_id"
         ),
         sa.CheckConstraint("revision >= 0", name="ck_chat_sessions_revision"),
+        sa.CheckConstraint(
+            "status IN ('discussion', 'awaiting_confirmation', 'configuring')",
+            name="ck_chat_sessions_status",
+        ),
         sa.UniqueConstraint("user_id", "session_id", name="uq_chat_public_id"),
         sa.UniqueConstraint("id", "user_id", "split_id", name="uq_chat_binding"),
         sa.ForeignKeyConstraint(
@@ -250,6 +260,9 @@ class ChatSession(Base):
     session_id: Mapped[str] = mapped_column(sa.Text)
     dataset_id: Mapped[str | None] = mapped_column(sa.String(128))
     split_id: Mapped[int | None] = mapped_column(sa.BigInteger)
+    status: Mapped[str] = mapped_column(
+        sa.String(24), server_default=sa.text("'discussion'")
+    )
     revision: Mapped[int] = mapped_column(sa.BigInteger, server_default=sa.text("0"))
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP")

@@ -17,10 +17,10 @@ from server.agent.tool_node import make_tool_node
 from server.agent.tools.ask_user import ask_user
 from server.agent.tools.dataset import dataset_tools
 from server.main import create_app
-from server.settings import Settings
-from server.storage.datasets import InMemoryDatasetStore
+from server.service.container import build_container
+from server.storage.datasets import DatasetRecord, InMemoryDatasetStore
 
-from tests.conftest import ScriptedChatModel
+from tests.conftest import TEST_SETTINGS, TEST_USER_ID, ScriptedChatModel
 
 
 def facts_for_test() -> DatasetFacts:
@@ -157,7 +157,9 @@ def test_search_columns_capped_for_wide_tables() -> None:
 
     tools = {
         tool.name: tool
-        for tool in dataset_tools(DatasetFacts(dataset_id="wide", structure=profile))
+        for tool in dataset_tools(
+            DatasetFacts(dataset_id="wide", structure=profile, has_tuning_data=False)
+        )
     }
 
     result = json.loads(str(tools["search_columns"].invoke({})))
@@ -166,7 +168,9 @@ def test_search_columns_capped_for_wide_tables() -> None:
     assert result["truncated"] is True
     assert len(result["columns"]) == 100
 
-    structure = DatasetFacts(dataset_id="only", structure=facts.structure)
+    structure = DatasetFacts(
+        dataset_id="only", structure=facts.structure, has_tuning_data=False
+    )
 
     assert "submit_config" not in {tool.name for tool in dataset_tools(structure)}
 
@@ -299,13 +303,16 @@ def test_interrupt_mixed_calls_keeps_provider_history_valid() -> None:
     assert second["messages"][-1].content == "Понял"
 
 
-def test_api_dataset_binding_and_worker_config() -> None:
-    """API фиксирует датасет сессии, выдаёт payload только при успешном submit."""
+def test_api_session_binds_dataset_and_returns_payload(
+    auth_headers: dict[str, str],
+) -> None:
+    """Сессия привязана к датасету создателя; payload выдаётся в её ходе"""
     store = InMemoryDatasetStore()
     facts = facts_for_test()
-    store.register(facts)
-    other = facts.model_copy(update={"dataset_id": "other"})
-    store.register(other)
+
+    store.register(
+        None, DatasetRecord(dataset_id="dataset1", owner_id=TEST_USER_ID, facts=facts)
+    )
 
     llm = ScriptedChatModel(
         responses=[
@@ -314,30 +321,19 @@ def test_api_dataset_binding_and_worker_config() -> None:
         ]
     )
 
-    app = create_app(
-        settings=Settings(dataset_facts_path=None), llm=llm, datasets=store
-    )
+    app = create_app(container=build_container(TEST_SETTINGS, llm=llm, datasets=store))
 
     client = TestClient(app)
-    first = client.post(
+    session = client.post(
+        "/api/v1/datasets/dataset1/dialogs", headers=auth_headers
+    ).json()
+
+    response = client.post(
         "/api/v1/chat",
-        json={"session_id": "s1", "message": "Собери", "dataset_id": "dataset1"},
+        json={"dialog_id": session["dialog_id"], "message": "Собери"},
+        headers=auth_headers,
     )
 
-    assert first.status_code == 200
-    assert first.json()["config"]["dataset_id"] == "dataset1"
-    assert first.json()["config"]["config"]["label"] == "label"
-
-    switch = client.post(
-        "/api/v1/chat",
-        json={"session_id": "s1", "message": "Смени", "dataset_id": "other"},
-    )
-
-    assert switch.status_code == 409
-
-    unknown = client.post(
-        "/api/v1/chat",
-        json={"session_id": "s2", "message": "Собери", "dataset_id": "absent"},
-    )
-
-    assert unknown.status_code == 404
+    assert response.status_code == 200
+    assert response.json()["config"]["dataset_id"] == "dataset1"
+    assert response.json()["config"]["config"]["label"] == "label"

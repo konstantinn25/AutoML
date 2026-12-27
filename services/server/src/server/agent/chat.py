@@ -1,14 +1,16 @@
 """Чистые функции обработки истории сообщений агента."""
 
 from automl_core.task_definition import TaskDefinition
+from automl_core.training_request import TrainingRequest
 from automl_core.worker_payload import WorkerPayload
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
+from pydantic import ValidationError
 
 from server.agent.tools import INTERRUPTING_TOOLS
 
 
 def is_interrupt_pending(messages: list[AnyMessage]) -> bool:
-    """Определяет, завершён ли предыдущий ход прерывающим тулом без ответа"""
+    """Определяет, завершён ли предыдущий ход прерывающим тулом без ответа."""
     if not messages:
         return False
 
@@ -93,5 +95,22 @@ def extract_task_definition(messages: list[AnyMessage]) -> TaskDefinition | None
             and message.artifact is not None
         ):
             return TaskDefinition.model_validate(message.artifact)
+
+    return None
+
+
+def extract_training_request(messages: list[AnyMessage]) -> TrainingRequest | None:
+    """Возвращает подтверждённый запрос обучения из вызова submit_config хода."""
+    for message in reversed(messages):
+        if not isinstance(message, AIMessage):
+            continue
+
+        for call in reversed(message.tool_calls):
+            if call["name"] != "submit_config":
+                continue
+            try:
+                return TrainingRequest.model_validate(call["args"])
+            except ValidationError:
+                return None
 
     return None
