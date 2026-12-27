@@ -1,0 +1,56 @@
+/* Кнопки и состояния htmx-запросов */
+
+.btn {
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-0);
+}
+
+.btn:hover {
+  background: var(--bg-3);
+}
+
+.btn--accent {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.btn--accent:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-1);
+}
+
+.btn--ghost:hover {
+  color: var(--text-0);
+  background: var(--bg-2);
+}
+
+.btn--block {
+  width: 100%;
+}
+
+.btn--large {
+  padding: 12px 24px;
+  font-size: 15px;
+}
+
+.btn[disabled] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.htmx-request .btn,
+.btn.htmx-request {
+  opacity: 0.55;
+  pointer-events: none;
+}

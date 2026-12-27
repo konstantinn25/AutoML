@@ -1,38 +1,45 @@
-import json
 import argparse
+import json
+from pathlib import Path
 from zipfile import ZipFile
-from sklearn.metrics import mean_absolute_error
-from automl_backend import train_model, evaluate_model
+
 import pandas as pd
+from sklearn.metrics import mean_absolute_error
 from sklearn.model_selection import train_test_split
+from worker.automl_backend import evaluate_model, train_model
 
 
-# Проверка прогноза цены дома на случайной выборке или на сделках 2010 года
-def main(archive_path, scenario_id):
-    with open("examples/ah01.json", encoding="utf-8") as file:
-        scenario = json.load(file)
+def main(archive_path: str, scenario_id: str) -> None:
+    """Проверка прогноза цены дома на случайной выборке или на сделках 2010 года."""
+    with Path("examples/ah01.json").open(encoding="utf-8") as config_file:
+        scenario = json.load(config_file)
 
     config = scenario["config"]
     label = config["label"]
 
-    with ZipFile(archive_path) as archive:
-        with archive.open("train.csv") as file:
-            df = pd.read_csv(file, keep_default_na=False, na_values=["NA"])
+    with ZipFile(archive_path) as archive, archive.open("train.csv") as file:
+        df = pd.read_csv(file, keep_default_na=False, na_values=["NA"])
 
     df["MSSubClass"] = df["MSSubClass"].astype("category")
 
     # Заполнение описания только там, где число объектов или площадь равны нулю.
     object_columns = {
         "GarageCars": ["GarageType", "GarageFinish", "GarageQual", "GarageCond"],
-        "TotalBsmtSF": ["BsmtQual", "BsmtCond", "BsmtExposure", "BsmtFinType1", "BsmtFinType2"],
+        "TotalBsmtSF": [
+            "BsmtQual",
+            "BsmtCond",
+            "BsmtExposure",
+            "BsmtFinType1",
+            "BsmtFinType2",
+        ],
         "Fireplaces": ["FireplaceQu"],
         "PoolArea": ["PoolQC"],
     }
     for count_column, description_columns in object_columns.items():
         absent = df[count_column] == 0
-        df.loc[absent, description_columns] = (
-            df.loc[absent, description_columns].fillna("Absent")
-        )
+        df.loc[absent, description_columns] = df.loc[
+            absent, description_columns
+        ].fillna("Absent")
 
     if scenario_id == "ah02":
         df = df.sort_values(["YrSold", "MoSold", "Id"])

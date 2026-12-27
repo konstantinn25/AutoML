@@ -1,12 +1,16 @@
+"""Чистые функции обработки истории сообщений агента."""
+
+from automl_core.task_definition import TaskDefinition
+from automl_core.training_request import TrainingRequest
+from automl_core.worker_payload import WorkerPayload
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 from pydantic import ValidationError
 
 from server.agent.tools import INTERRUPTING_TOOLS
-from server.config.config import AutoGluonConfig
 
 
 def is_interrupt_pending(messages: list[AnyMessage]) -> bool:
-    """Определяет, завершён ли предыдущий ход прерывающим тулом без ответа"""
+    """Определяет, завершён ли предыдущий ход прерывающим тулом без ответа."""
     if not messages:
         return False
 
@@ -31,7 +35,12 @@ def append_user_message(messages: list[AnyMessage], text: str) -> list[AnyMessag
 
         if isinstance(last, AIMessage) and last.tool_calls:
             tool_call = last.tool_calls[0]
-            return [*messages, ToolMessage(content=text, tool_call_id=tool_call["id"])]
+            return [
+                *messages,
+                ToolMessage(
+                    content=text, tool_call_id=tool_call["id"], name=tool_call["name"]
+                ),
+            ]
 
     return [*messages, HumanMessage(content=text)]
 
@@ -49,7 +58,11 @@ def extract_reply(last: AnyMessage) -> tuple[str, bool]:
         and last.tool_calls
         and any(call["name"] in INTERRUPTING_TOOLS for call in last.tool_calls)
     ):
-        args = last.tool_calls[0]["args"]
+        args = next(
+            call["args"]
+            for call in last.tool_calls
+            if call["name"] in INTERRUPTING_TOOLS
+        )
         question = args.get("question")
 
         if isinstance(question, str) and question:
@@ -60,17 +73,43 @@ def extract_reply(last: AnyMessage) -> tuple[str, bool]:
     return content, False
 
 
-def extract_config(messages: list[AnyMessage]) -> AutoGluonConfig | None:
-    """
-    Извлекает последнюю подтверждённую конфигурацию AutoGluon из истории.
-
-    Конфигурацией считается JSON-содержимое ``ToolMessage`` тула ``submit_config``.
-    При отсутствии тула в истории или повреждённом JSON возвращается ``None``.
-    """
+def extract_worker_payload(messages: list[AnyMessage]) -> WorkerPayload | None:
+    """Возвращает последний подтверждённый payload вне контекста модели."""
     for message in reversed(messages):
-        if isinstance(message, ToolMessage) and message.name == "submit_config":
+        if (
+            isinstance(message, ToolMessage)
+            and message.name == "submit_config"
+            and message.artifact is not None
+        ):
+            return WorkerPayload.model_validate(message.artifact)
+
+    return None
+
+
+def extract_task_definition(messages: list[AnyMessage]) -> TaskDefinition | None:
+    """Возвращает последнюю проверенную постановку задачи вне контекста модели."""
+    for message in reversed(messages):
+        if (
+            isinstance(message, ToolMessage)
+            and message.name == "submit_task"
+            and message.artifact is not None
+        ):
+            return TaskDefinition.model_validate(message.artifact)
+
+    return None
+
+
+def extract_training_request(messages: list[AnyMessage]) -> TrainingRequest | None:
+    """Возвращает подтверждённый запрос обучения из вызова submit_config хода."""
+    for message in reversed(messages):
+        if not isinstance(message, AIMessage):
+            continue
+
+        for call in reversed(message.tool_calls):
+            if call["name"] != "submit_config":
+                continue
             try:
-                return AutoGluonConfig.model_validate_json(str(message.content))
+                return TrainingRequest.model_validate(call["args"])
             except ValidationError:
                 return None
 

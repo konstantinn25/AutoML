@@ -1,0 +1,43 @@
+/* Базовые стили: переменные темы, сброс, глобальные элементы */
+
+:root {
+  --bg-0: #0e1013; /* фон страницы */
+  --bg-1: #15181d; /* панели: меню, шапка чата */
+  --bg-2: #1d2127; /* вложенные блоки, поля ввода */
+  --bg-3: #242932; /* hover */
+  --border: #2a2f37;
+  --text-0: #e8eaed; /* основной текст */
+  --text-1: #9aa0a8; /* вторичный текст */
+  --text-2: #6b7280; /* приглушённый текст */
+  --accent: #d7a65f; /* приглушённый янтарный */
+  --accent-hover: #e5b877;
+  --accent-dim: #8a6a3d; /* приглушённый янтарный для границ */
+  --accent-text: #14161a;
+  --radius: 8px;
+  --mono: "JetBrains Mono", "SF Mono", Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--bg-0);
+  color: var(--text-0);
+  font:
+    14px/1.5 system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}

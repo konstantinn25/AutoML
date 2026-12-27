@@ -18,11 +18,13 @@ target-version = "py312"
 line-length = 88
 
 [tool.mypy]
+plugins = ["pydantic.mypy"]
 python_version = "3.12"
 python_executable = ".venv/bin/python"
 strict = true
 disallow_any_generics = true
 disallow_subclassing_any = true
+ignore_missing_imports = true
 warn_return_any = true
 # Потом, возможно, усилим
 disallow_any_unimported = false
@@ -40,8 +42,14 @@ reportMissingTypeStubs = false
 dev = [
     "httpx>=0.29.0",
     "mypy>=2.4.1",
+    "pandas-stubs==2.3.3.*",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+markers = ["integration: тесты на временной схеме PostgreSQL или с файловым вводом-выводом"]
+addopts = "-m 'not integration'"

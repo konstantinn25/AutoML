@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Вход - AutoML{% endblock %}
+{% block content %}
+<main class="login-screen">
+  <form class="login-card" method="post" action="/login">
+    <h1 class="login-brand">AutoML</h1>
+    <p class="login-subtitle">Войдите, чтобы общаться с агентом</p>
+    {% if error %}
+    <p class="login-error">{{ error }}</p>
+    {% endif %}
+    <input type="text" name="username" placeholder="Логин" required autocomplete="username">
+    <input type="password" name="password" placeholder="Пароль" required autocomplete="current-password">
+    <button type="submit">Войти</button>
+  </form>
+</main>
+{% endblock %}

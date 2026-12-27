@@ -1,0 +1,10 @@
+{% for session in sessions %}
+<a href="#" class="session-item{% if session.id == session_id %} is-active{% endif %}"
+   hx-get="/chat/sessions/{{ session.id }}"
+   hx-target="#chat-pane"
+   hx-swap="outerHTML">
+  <span class="session-title">{{ session.title }}</span>
+</a>
+{% else %}
+<p class="session-empty">Диалогов пока нет</p>
+{% endfor %}

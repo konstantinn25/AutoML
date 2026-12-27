@@ -12,6 +12,7 @@ flowchart TB
 
     subgraph server ["FastAPI Server"]
         direction TB
+        web["Web Routers"]
         api["API Routers"]
         core["Core"]
         validator["Config Validator"]
@@ -23,8 +24,11 @@ flowchart TB
 
     class webpage,provider,redis,database,storage external
 
+    webpage --> web
     webpage --> api
 
+    web --> core
+    web --> models
     api --> core
     api --> models
 
@@ -40,5 +44,7 @@ flowchart TB
     tools --> storage_if
     storage_if --> storage
 
-    storage_if ~~~ database
+    storage_if --> database
 ```
+
+[Как сервер проверяет доступ к данным](../../dynamic/storage.md)

@@ -1,12 +1,11 @@
-from langchain_core.tools import BaseTool
+"""Реестр тулов агента."""
 
 from server.agent.tools.ask_user import ask_user
-from server.agent.tools.submit_config import submit_config
 
-TOOLS: tuple[BaseTool, ...] = (ask_user, submit_config)
-
-TOOLS_BY_NAME: dict[str, BaseTool] = {tool.name: tool for tool in TOOLS}
-
+# Прерывающие тулы: исполнение завершает ход после tools_node и ждёт пользователя.
 INTERRUPTING_TOOLS: frozenset[str] = frozenset({ask_user.name})
 
-__all__ = ["INTERRUPTING_TOOLS", "TOOLS", "TOOLS_BY_NAME"]
+# Терминальные тулы: успешное исполнение завершает ход после tools_node.
+TERMINATING_TOOLS: frozenset[str] = frozenset({"submit_task", "submit_config"})
+
+__all__ = ["INTERRUPTING_TOOLS", "TERMINATING_TOOLS"]
