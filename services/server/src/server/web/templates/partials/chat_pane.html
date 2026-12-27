@@ -1,0 +1,36 @@
+<section id="chat-pane" class="chat-pane">
+  <header class="chat-header">
+    <span class="chat-title">{{ dialog_view.title }}</span>
+    {% if dialog_view.status == "awaiting_confirmation" %}
+    <span class="dialog-status dialog-status--wait">Ожидает подтверждения</span>
+    {% elif dialog_view.status == "configuring" %}
+    <span class="dialog-status">Train подготовлен</span>
+    {% elif dialog_view.status == "config_ready" %}
+    <span class="dialog-status">Конфигурация готова</span>
+    {% elif dialog_view.status == "training" %}
+    <span class="dialog-status">Обучение запущено</span>
+    {% endif %}
+  </header>
+  {% include "partials/messages.html" %}
+  {% if confirmation %}
+  {% include "partials/confirm_block.html" %}
+  {% endif %}
+  {% if config_panel %}
+  {% include "partials/config_block.html" %}
+  {% endif %}
+  {% if error %}
+  <div class="chat-error">{{ error }}</div>
+  {% endif %}
+  <form class="chat-form"
+        action="/chat/dialogs/{{ dialog_id }}/messages"
+        method="post"
+        onsubmit="sendMessage(event)">
+    <input class="chat-input"
+           type="text"
+           name="message"
+           placeholder="Опишите ML-задачу или ответьте на вопрос агента…"
+           autocomplete="off"
+           autofocus>
+    <button class="btn btn--accent" type="submit">Отправить</button>
+  </form>
+</section>

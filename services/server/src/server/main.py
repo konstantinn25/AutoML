@@ -3,9 +3,11 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 
 from automl_db.schemas import ProfileJob
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine
@@ -22,6 +24,9 @@ from server.api.errors import install_dialog_error_handlers
 from server.auth.accounts import ensure_user
 from server.service.container import AppContainer, build_container
 from server.settings import Settings
+from server.web.router import router as web_router
+
+_STATIC_DIR = Path(__file__).parent / "web" / "static"
 
 _SERVICE_DESCRIPTION = (
     "Сервис автоматической конфигурации ML-пайплайнов "
@@ -119,6 +124,9 @@ def create_app(
     app.include_router(chat_router, prefix="/api/v1")
     app.include_router(training_router)
     app.include_router(forward_router)
+    app.include_router(web_router)
+
+    app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
 
     if container.database is not None:
         app.include_router(data_router, prefix="/api/v1")

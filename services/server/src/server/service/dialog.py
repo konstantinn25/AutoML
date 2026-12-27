@@ -22,19 +22,25 @@ from server.agent.tool_events import ToolEventCallback, ToolUsageEvent
 from server.service.errors import (
     DatasetNotReadyError,
     DialogError,
+    DialogOwnershipError,
     FactPreparationError,
-    InvalidSessionStateError,
-    SessionOwnershipError,
+    InvalidDialogStateError,
     UnknownDatasetError,
-    UnknownSessionError,
+    UnknownDialogError,
 )
 from server.service.graphs import Graph, GraphBuilder
 from server.service.prepare import TrainPreparer
+from server.service.worker import WorkerStub
 from server.storage.datasets import DatasetRecord, DatasetStore
 from server.storage.dialogs import DialogRecord, DialogStatus, DialogStore
 from server.storage.messages import MessagesStore
 
 _EMPTY_REPLY = "(агент вернул пустой ответ)"
+
+_CONTINUE_CONFIGURATION_MESSAGE = (
+    "Постановка задачи подтверждена; обучающая часть подготовлена. "
+    "Собери конфигурацию обучения."
+)
 
 # Фабрика транзакций режима PostgreSQL; None - локальный режим без БД.
 type DialogFactory = sessionmaker[Session] | None
@@ -73,6 +79,7 @@ class DialogService:
     _datasets: DatasetStore
     _graphs: GraphBuilder
     _preparer: TrainPreparer
+    _worker: WorkerStub
 
     def __init__(
         self,
@@ -82,15 +89,17 @@ class DialogService:
         datasets: DatasetStore,
         graphs: GraphBuilder,
         preparer: TrainPreparer,
+        worker: WorkerStub,
     ) -> None:
-        """Принимает хранилища, реестр графов и подготовитель train."""
+        """Принимает хранилища, реестр графов, подготовитель train и заглушку worker."""
         self._messages = messages
         self._dialogs = dialogs
         self._datasets = datasets
         self._graphs = graphs
         self._preparer = preparer
+        self._worker = worker
 
-    def start_dialog_session(
+    def start_dialog(
         self,
         db: Session | None,
         user_id: int,
@@ -98,7 +107,7 @@ class DialogService:
         *,
         split_id: int | None = None,
     ) -> DialogRecord:
-        """Создаёт или возвращает единственную сессию пары (пользователь, датасет)."""
+        """Создаёт или возвращает единственный диалог пары (пользователь, датасет)."""
         record = self._dataset(db, dataset_id, user_id, split_id=split_id)
 
         status: DialogStatus = (
@@ -109,11 +118,11 @@ class DialogService:
             db, user_id, dataset_id, status=status, split_id=split_id
         )
 
-    def get_session(
-        self, db: Session | None, session_id: str, user_id: int
+    def get_dialog(
+        self, db: Session | None, dialog_id: str, user_id: int
     ) -> DialogRecord:
-        """Возвращает сессию после проверки владельца."""
-        return self._session(db, session_id, user_id)
+        """Возвращает диалог после проверки владельца."""
+        return self._dialog(db, dialog_id, user_id)
 
     async def run_turn(
         self,
@@ -124,15 +133,15 @@ class DialogService:
         on_tool_event: ToolEventCallback | None = None,
     ) -> TurnResult:
         """
-        Проводит один ход цикла агента, обновляет историю и фазу сессии.
+        Проводит один ход цикла агента, обновляет историю и фазу диалога.
 
         Чтение выполняется до вызова LLM, запись - после; соединение не
         удерживается на время работы модели.
         """
-        with _transaction(factory) as db:
-            session = self._session(db, dialog_id, user_id)
+        with transaction(factory) as db:
+            dialog = self._dialog(db, dialog_id, user_id)
             record = self._dataset(
-                db, session.dataset_id, user_id, split_id=session.split_id
+                db, dialog.dataset_id, user_id, split_id=dialog.split_id
             )
             graph = self._graphs.get(record.facts)
             history = self._messages.load_history(db, user_id, dialog_id)
@@ -151,17 +160,19 @@ class DialogService:
         config = extract_worker_payload(new_messages)
         draft = extract_training_request(new_messages)
 
-        if draft is not None and session.split_id is None:
+        if draft is not None and dialog.split_id is None:
             # черновик настроек требует закреплённой версии выборок
             draft = None
 
-        with _transaction(factory) as db:
+        with transaction(factory) as db:
             configuration_id = self._messages.save(
                 db, user_id, dialog_id, state["messages"], draft=draft
             )
 
             if task is not None and record.facts.train is None:
                 _ = self._dialogs.update_status(db, dialog_id, "awaiting_confirmation")
+            elif config is not None:
+                _ = self._dialogs.update_status(db, dialog_id, "config_ready")
 
         return TurnResult(
             reply=reply if reply else _EMPTY_REPLY,
@@ -173,27 +184,27 @@ class DialogService:
         )
 
     async def confirm_task(
-        self, factory: DialogFactory, session_id: str, user_id: int
+        self, factory: DialogFactory, dialog_id: str, user_id: int
     ) -> DialogRecord:
         """Готовит train по подтверждённой постановке вне графа агента."""
-        with _transaction(factory) as db:
-            session = self._session(db, session_id, user_id)
+        with transaction(factory) as db:
+            dialog = self._dialog(db, dialog_id, user_id)
             record = self._dataset(
-                db, session.dataset_id, user_id, split_id=session.split_id
+                db, dialog.dataset_id, user_id, split_id=dialog.split_id
             )
 
-            if session.status != "awaiting_confirmation":
-                raise InvalidSessionStateError(
+            if dialog.status != "awaiting_confirmation":
+                raise InvalidDialogStateError(
                     "Нет постановки задачи, ожидающей подтверждения"
                 )
 
             task = extract_task_definition(
-                self._messages.load_history(db, user_id, session_id)
+                self._messages.load_history(db, user_id, dialog_id)
             )
 
             if task is None:
-                raise InvalidSessionStateError(
-                    "Постановка задачи не найдена в истории сессии"
+                raise InvalidDialogStateError(
+                    "Постановка задачи не найдена в истории диалога"
                 )
 
         try:
@@ -205,7 +216,7 @@ class DialogService:
                 f"Подготовка train не выполнена: {error}"
             ) from error
 
-        with _transaction(factory) as db:
+        with transaction(factory) as db:
             _ = self._datasets.update_facts(
                 db,
                 record.dataset_id,
@@ -217,19 +228,36 @@ class DialogService:
             self._graphs.invalidate(record.dataset_id)
 
             return self._dialogs.update_status(
-                db, session_id, "configuring", split_id=prepared.split_id
+                db, dialog_id, "configuring", split_id=prepared.split_id
             )
 
-    def _session(
-        self, db: Session | None, session_id: str, user_id: int
+    def launch_training(
+        self, db: Session | None, dialog_id: str, user_id: int
     ) -> DialogRecord:
-        """Читает сессию и проверяет владельца."""
-        record = self._dialogs.get(db, session_id)
+        """Отправляет согласованную конфигурацию в worker; заглушка запуска обучения."""
+        dialog = self._dialog(db, dialog_id, user_id)
+
+        if dialog.status != "config_ready":
+            raise InvalidDialogStateError("Нет конфигурации, ожидающей запуска")
+
+        payload = extract_worker_payload(
+            self._messages.load_history(db, user_id, dialog_id)
+        )
+        if payload is None:
+            raise InvalidDialogStateError("Конфигурация не найдена в истории диалога")
+
+        self._worker.submit(dialog_id, payload)
+
+        return self._dialogs.update_status(db, dialog_id, "training")
+
+    def _dialog(self, db: Session | None, dialog_id: str, user_id: int) -> DialogRecord:
+        """Читает диалог и проверяет владельца."""
+        record = self._dialogs.get(db, dialog_id)
         if record is None:
-            raise UnknownSessionError()
+            raise UnknownDialogError()
 
         if record.user_id != user_id:
-            raise SessionOwnershipError()
+            raise DialogOwnershipError()
 
         return record
 
@@ -254,7 +282,7 @@ class DialogService:
 
 
 @contextmanager
-def _transaction(factory: DialogFactory) -> Iterator[Session | None]:
+def transaction(factory: DialogFactory) -> Iterator[Session | None]:
     """Открывает короткую транзакцию БД или передаёт None локальному режиму."""
     if factory is None:
         yield None

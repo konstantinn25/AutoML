@@ -1,24 +1,36 @@
-"""Хранилище сессий диалога; у пары (пользователь, датасет) одна сессия."""
+"""Хранилище диалогов; у пары (пользователь, датасет) один диалог."""
 
 from threading import Lock
-from typing import Literal, Protocol, override
+from typing import Literal, Protocol, cast, get_args, override
 from uuid import uuid4
 
-from automl_db.chats import find_chat_by_dialog_id, open_chat, update_chat_status
+from automl_db.chats import (
+    find_chat_by_dataset,
+    find_chat_by_dialog_id,
+    list_chats,
+    open_chat,
+    update_chat_status,
+)
 from automl_db.models import ChatSession
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from server.storage.utils import require_db_session
 
-DialogStatus = Literal["discussion", "awaiting_confirmation", "configuring"]
+DialogStatus = Literal[
+    "discussion",
+    "awaiting_confirmation",
+    "configuring",
+    "config_ready",
+    "training",
+]
 
 
 class DialogRecord(BaseModel):
-    """Сессия диалога, уникальная для пары (user_id, dataset_id)."""
+    """Диалог, уникальный для пары (user_id, dataset_id)."""
 
     dialog_id: str = Field(min_length=1, description="Серверный UUID диалога")
-    user_id: int = Field(description="Владелец сессии из проверенного JWT")
+    user_id: int = Field(description="Владелец диалога из проверенного JWT")
     dataset_id: str = Field(
         min_length=1, description="Датасет, к которому привязан диалог"
     )
@@ -32,10 +44,10 @@ class DialogRecord(BaseModel):
 
 
 class DialogStore(Protocol):
-    """Интерфейс хранилища сессий диалогов."""
+    """Интерфейс хранилища диалогов."""
 
     def get(self, db: Session | None, dialog_id: str) -> DialogRecord | None:
-        """Возвращает сессию диалога по ID; None, если сессии нет."""
+        """Возвращает диалог по ID; None, если диалога нет."""
         ...
 
     def get_or_create(
@@ -48,11 +60,15 @@ class DialogStore(Protocol):
         split_id: int | None = None,
     ) -> DialogRecord:
         """
-        Возвращает единственную сессию диалога для пары (user_id, dataset_id).
+        Возвращает единственный диалог пары (user_id, dataset_id).
 
         Повторный вызов для той же пары возвращает существующий диалог;
         новый UUID создаётся только при первом обращении.
         """
+        ...
+
+    def list_for_user(self, db: Session | None, user_id: int) -> list[DialogRecord]:
+        """Возвращает диалоги пользователя в порядке создания."""
         ...
 
     def update_status(
@@ -68,7 +84,7 @@ class DialogStore(Protocol):
 
 
 class InMemoryDialogStore(DialogStore):
-    """Хранилище сессий диалогов в памяти процесса."""
+    """Хранилище диалогов в памяти процесса."""
 
     _lock: Lock
 
@@ -118,6 +134,17 @@ class InMemoryDialogStore(DialogStore):
             return record.model_copy(deep=True)
 
     @override
+    def list_for_user(self, db: Session | None, user_id: int) -> list[DialogRecord]:
+        _ = db
+
+        with self._lock:
+            return [
+                record.model_copy(deep=True)
+                for record in self._records.values()
+                if record.user_id == user_id
+            ]
+
+    @override
     def update_status(
         self,
         db: Session | None,
@@ -131,7 +158,7 @@ class InMemoryDialogStore(DialogStore):
         with self._lock:
             record = self._records.get(dialog_id)
             if record is None:
-                raise KeyError(f"Сессия диалога не найдена: {dialog_id}")
+                raise KeyError(f"Диалог не найден: {dialog_id}")
 
             update: dict[str, object] = {"status": status}
             if split_id is not None:
@@ -144,7 +171,7 @@ class InMemoryDialogStore(DialogStore):
 
 
 class DbDialogStore(DialogStore):
-    """Сессии дилогов в таблице chat_sessions."""
+    """Диалоги в таблице chat_sessions."""
 
     @override
     def get(self, db: Session | None, dialog_id: str) -> DialogRecord | None:
@@ -153,7 +180,7 @@ class DbDialogStore(DialogStore):
         chat_session = find_chat_by_dialog_id(session, dialog_id)
 
         return (
-            _get_record_from_chat_session(chat_session)
+            _record_from_chat_session(chat_session)
             if chat_session is not None
             else None
         )
@@ -170,11 +197,24 @@ class DbDialogStore(DialogStore):
     ) -> DialogRecord:
         session = require_db_session(db)
 
+        existing = find_chat_by_dataset(session, user_id, dataset_id)
+
+        if existing is not None:
+            return _record_from_chat_session(existing)
+
         chat = open_chat(
             session, user_id, str(uuid4()), dataset_id, split_id, status=status
         )
 
-        return _get_record_from_chat_session(chat)
+        return _record_from_chat_session(chat)
+
+    @override
+    def list_for_user(self, db: Session | None, user_id: int) -> list[DialogRecord]:
+        session = require_db_session(db)
+
+        return [
+            _record_from_chat_session(chat) for chat in list_chats(session, user_id)
+        ]
 
     @override
     def update_status(
@@ -189,35 +229,33 @@ class DbDialogStore(DialogStore):
 
         chat = find_chat_by_dialog_id(session, dialog_id)
         if chat is None:
-            raise KeyError(f"Сессия диалога не найдена: {dialog_id}")
+            raise KeyError(f"Диалог не найден: {dialog_id}")
 
         updated = update_chat_status(
             session, chat.user_id, chat.id, status, split_id=split_id
         )
 
-        return _get_record_from_chat_session(updated)
+        return _record_from_chat_session(updated)
 
 
-def _get_record_from_chat_session(chat: ChatSession) -> DialogRecord:
-    """Переводит строку chat_sessions в запись сессии."""
+def _record_from_chat_session(chat: ChatSession) -> DialogRecord:
+    """Переводит строку chat_sessions в запись диалога."""
     if chat.dataset_id is None:
         raise ValueError("Диалог без датасета не поддерживается")
-
-    status: DialogStatus = (
-        "discussion"
-        if chat.status == "discussion"
-        else (
-            "awaiting_confirmation"
-            if chat.status == "awaiting_confirmation"
-            else "configuring"
-        )
-    )
 
     return DialogRecord(
         dialog_id=chat.session_id,
         user_id=chat.user_id,
         dataset_id=chat.dataset_id,
-        status=status,
+        status=_status_from_chat(chat.status),
         split_id=chat.split_id,
         revision=chat.revision,
     )
+
+
+def _status_from_chat(status: str) -> DialogStatus:
+    """Переводит статус строки БД в фазу двухфазного цикла."""
+    if status in get_args(DialogStatus):
+        return cast(DialogStatus, status)
+
+    raise ValueError(f"Неизвестный статус диалога: {status}")

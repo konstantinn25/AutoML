@@ -30,6 +30,6 @@ async def create_dialog(
     split_id: Annotated[int | None, Query(gt=0)] = None,
 ) -> DialogRecord:
     """Создаёт или возвращает единственную сессию пары (пользователь, датасет)."""
-    return container.dialog_service.start_dialog_session(
+    return container.dialog_service.start_dialog(
         db, user.user_id, dataset_id, split_id=split_id
     )
