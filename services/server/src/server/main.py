@@ -20,6 +20,7 @@ from server.api.database import router as data_router
 from server.api.dialogs import router as dialogs_router
 from server.api.errors import install_dialog_error_handlers
 from server.api.forward import router as forward_router
+from server.api.stats import install_stats
 from server.api.training import router as training_router
 from server.auth.accounts import ensure_user
 from server.service.container import AppContainer, build_container
@@ -117,6 +118,7 @@ def create_app(
     app = FastAPI(title="AutoML Server", lifespan=lifespan)
     app.state.container = container
 
+    install_stats(app)
     install_dialog_error_handlers(app)
     install_database_error_handlers(app)
 

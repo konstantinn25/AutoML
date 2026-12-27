@@ -89,6 +89,12 @@
   background: var(--bg-1);
 }
 
+.training-card {
+  max-height: 35vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
 .confirm-title {
   font-size: 11px;
   text-transform: uppercase;

@@ -9,9 +9,10 @@
 Настройки подключения находятся в корневом `.env`. В обоих URL используется тот же пароль, что и в `POSTGRES_PASSWORD`. Для примера ниже подходит пароль из шестнадцатеричных цифр.
 
 ```dotenv
+AUTOML_DB_PORT=5433
 POSTGRES_PASSWORD=<пароль>
-AUTOML_DATABASE_URL=postgresql+psycopg://automl:<пароль>@127.0.0.1:5432/automl
-AUTOML_TEST_DATABASE_URL=postgresql+psycopg://automl:<пароль>@127.0.0.1:5432/automl_test
+AUTOML_DATABASE_URL=postgresql+psycopg://automl:<пароль>@127.0.0.1:5433/automl
+AUTOML_TEST_DATABASE_URL=postgresql+psycopg://automl:<пароль>@127.0.0.1:5433/automl_test
 ```
 
 ```shell

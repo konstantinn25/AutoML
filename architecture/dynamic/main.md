@@ -9,33 +9,25 @@ sequenceDiagram
     participant storage as File Storage
     participant provider as LLM Provider
 
+    opt Статистика сервера
+        page ->> server: GET /stats
+        server -->> page: Счётчики и квантили времени ответа
+    end
+
     user ->> page: Вводит учётные данные
     page ->> server: Запрашивает токен
     server ->> server: Проверяет учётные данные, подписывает JWT
     server -->> page: Access token (JWT)
 
     user ->>page: Загружает датасет
-    page ->> server: POST /datasets, файл, JWT и member для нескольких CSV
+    page ->> server: POST /api/v1/datasets, файл, JWT и member для нескольких CSV
     server ->> storage: Проверяет и сохраняет исходник
     server ->> database: Регистрирует dataset_id и владельца
     database -->> server: Загрузка зафиксирована
     server -->> page: 201, dataset_id и profile_status = pending
-    opt Подключён отправитель заданий
-        Note over server,worker: Подключение брокера выполняется при общей интеграции
-        server ->> redis: ProfileJob с ID загрузки и владельца, разделителем и именем CSV
-        redis ->> worker: Доставка задания
-        worker ->> database: Проверяет владельца и резервирует pending
-        alt Задание зарезервировано
-            database -->> worker: running, ключ файла и размер
-            worker ->> storage: Читает CSV по частям из общего тома
-            storage -->> worker: Блоки выбранной таблицы
-            worker ->> worker: Строит структуру без настройки модели
-            worker ->> database: Публикует профиль и ready или причину ошибки и failed
-        else Повторная доставка
-            database -->> worker: Задание уже взято или завершено
-        end
-    end
-
+    server ->> storage: Читает CSV из общего тома
+    server ->> server: Строит профиль в фоновом задании FastAPI
+    server ->> database: Сохраняет профиль или ошибку
     loop Опрос статуса профилирования (пока статус не терминальный)
         page ->> server: Запрашивает статус задачи
         server ->> database: Читает статус задачи

@@ -1,14 +1,14 @@
 """Запуски, публикация моделей и метрик. Транзакцией управляет вызывающая сторона."""
 
 from automl_core.worker_payload import WorkerPayload
-from sqlalchemy import func, select, update
+from sqlalchemy import String, cast, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from .configurations import get_configuration
 from .datasets import get_split, split_files
 from .errors import Conflict, NotFound
-from .models import Model, TrainingJob, TrainingMetric
+from .models import ChatSession, Configuration, Model, TrainingJob, TrainingMetric
 from .schemas import (
     FinishedTraining,
     JobReceipt,
@@ -167,6 +167,24 @@ def complete_job(db: Session, job_id: int, result: FinishedTraining) -> int:
     )
     db.flush()
     return row.id
+
+
+def dialog_job(db: Session, user_id: int, dialog_id: str) -> JobStatus | None:
+    """Находит запуск из чата по ключу dialog:<id конфигурации>, исключая запуски API."""
+    row = db.scalar(
+        select(TrainingJob)
+        .join(Configuration, Configuration.id == TrainingJob.configuration_id)
+        .join(ChatSession, ChatSession.id == Configuration.chat_session_id)
+        .where(
+            ChatSession.session_id == dialog_id,
+            ChatSession.user_id == user_id,
+            TrainingJob.user_id == user_id,
+            TrainingJob.idempotency_key == "dialog:" + cast(Configuration.id, String),
+        )
+        .order_by(Configuration.version_no.desc())
+        .limit(1)
+    )
+    return JobStatus.model_validate(row) if row is not None else None
 
 
 def get_job(db: Session, user_id: int, job_id: int) -> JobStatus:

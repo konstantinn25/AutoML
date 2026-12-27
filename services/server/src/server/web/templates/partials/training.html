@@ -1,0 +1,23 @@
+<div class="confirm-block training-card" role="status"
+     {% if job.status in ("pending", "running") %}
+     hx-get="/chat/dialogs/{{ dialog_id }}/training"
+     hx-trigger="every 3s" hx-swap="outerHTML"
+     {% endif %}>
+  {% if job.status == "completed" %}
+  <div class="confirm-title">Обучение завершено</div>
+  <div class="confirm-row">Лучшая модель: <span class="confirm-value">{{ model_name }}</span> · №{{ model_id }}</div>
+  {% for metric in metrics|sort(attribute="is_primary", reverse=true) %}
+  <div class="confirm-row">
+    {{ metric.metric_name }} ({{ metric.dataset_part }}){% if metric.is_primary %} · основная{% endif %}:
+    <span class="confirm-value">{{ "%.6g"|format(metric.metric_value) }}</span>
+  </div>
+  {% endfor %}
+  {% elif job.status == "failed" %}
+  <div class="confirm-title">Ошибка обучения</div>
+  <div class="confirm-row">{{ job.error_message or "Не удалось обучить модель." }}</div>
+  {% elif job.status == "pending" %}
+  <div class="confirm-title">Задание в очереди</div>
+  {% else %}
+  <div class="confirm-title">Выполняется обучение</div>
+  {% endif %}
+</div>

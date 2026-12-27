@@ -1643,8 +1643,13 @@ def test_history_bounds(engine: Engine, factory: sessionmaker[Session]) -> None:
             assert response.status_code == 422
 
 
+@pytest.mark.parametrize("failed", [False, True])
 def test_web_training_dispatch(
-    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    engine: Engine,
+    factory: sessionmaker[Session],
+    failed: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Вход, CSV, разбиение и запуск задания из веб-диалога с реальной БД."""
     import re
@@ -1686,7 +1691,7 @@ def test_web_training_dispatch(
         auth_password=SecretStr("test-only"),
     )
     credentials = {"username": "web_demo", "password": "test-only"}
-    raw = "a,z,label\n" + "".join(
+    raw = "z,a,label\n" + "".join(
         f"{i % 7},{i % 9},{int(i % 9 + i % 7 > 6)}\n" for i in range(180)
     )
     with TestClient(create_app(settings, engine=engine, llm=llm)) as client:
@@ -1720,3 +1725,31 @@ def test_web_training_dispatch(
             == 409
         )
         broker.send_task.assert_called_once()
+
+        card = path + "/training"
+        assert "Задание в очереди" in launched.text
+        assert 'hx-trigger="every 3s"' in client.get(card).text
+        if failed:
+            with factory.begin() as db:
+                assert training.claim_job(db, job_id)
+            assert "Выполняется обучение" in client.get(card).text
+            with factory.begin() as db:
+                training.fail_job(db, job_id, "Ошибка <fit>")
+            expected = "Ошибка &lt;fit&gt;"
+        else:
+            model_id = _finish(factory, tmp_path, job_id)
+            expected = "Обучение завершено"
+            result = client.get(card).text
+            assert "demo" in result and f"№{model_id}" in result
+            assert "accuracy" in result and "0.75" in result
+
+        final = client.get(card)
+        assert expected in final.text and "hx-trigger" not in final.text
+        assert expected in client.get("/chat", params={"dialog": match[1]}).text
+        other = _user(factory, "outsider")
+        client.cookies.clear()
+        assert client.get(card, follow_redirects=False).status_code == 303
+        client.cookies.set(
+            "automl_access_token", _auth(other)["Authorization"].split()[1]
+        )
+        assert client.get(card).status_code == 403
