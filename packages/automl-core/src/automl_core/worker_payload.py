@@ -1,9 +1,7 @@
 """Контракт согласованной конфигурации и адаптер к существующему worker."""
 
-from typing import Any
-
 from data_analysis.dataset_tools import build_configuration_profile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, JsonValue
 
 from automl_core.configuration_builder import build_base_config, build_settings
 from automl_core.constants import IMBALANCE_THRESHOLD
@@ -17,12 +15,25 @@ class WorkerPayload(BaseModel):
 
     dataset_id: str
     train_fingerprint: str
-    config: dict[str, Any]
-    settings: dict[str, Any]
+    config: dict[str, JsonValue]
+    settings: dict[str, JsonValue]
 
     warnings: list[str] = Field(
         default_factory=list, description="Предупреждения перед подтверждением обучения"
     )
+
+    @property
+    def ignored_columns(self) -> list[str]:
+        """Возвращает только имена исключённых признаков."""
+        names = self.config.get("ignored_columns", [])
+        if not isinstance(names, list):
+            raise ValueError("Ожидался список исключённых столбцов")
+        result: list[str] = []
+        for name in names:
+            if not isinstance(name, str):
+                raise ValueError("Ожидалось имя столбца")
+            result.append(name)
+        return result
 
 
 def build_configuration_warnings(

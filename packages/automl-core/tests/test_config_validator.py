@@ -188,3 +188,17 @@ def test_configuration_warnings(
     for fragment in expected:
         assert any(fragment in warning for warning in payload.warnings)
     assert WorkerPayload.model_validate_json(payload.model_dump_json()) == payload
+
+
+@pytest.mark.parametrize("field", ["config", "settings"])
+def test_payload_rejects_non_json(field: str) -> None:
+    """Произвольные Python-объекты не попадают в снимок конфигурации."""
+    data: dict[str, object] = {
+        "dataset_id": "d",
+        "train_fingerprint": "a",
+        "config": {},
+        "settings": {},
+    }
+    data[field] = {"nested": [object()]}
+    with pytest.raises(ValidationError):
+        WorkerPayload.model_validate(data)

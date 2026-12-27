@@ -139,8 +139,7 @@ def fail_job(
 def complete_job(db: Session, job_id: int, result: FinishedTraining) -> int:
     """Атомарно фиксирует модель, оценки, отчёт и состояние завершения."""
     job, inputs = _running_input(db, job_id, lock=True)
-    config = inputs.payload.config
-    excluded = {inputs.spec.target, *config.get("ignored_columns", [])}
+    excluded = {inputs.spec.target, *inputs.payload.ignored_columns}
     expected = [col for col in inputs.files.columns if col.name not in excluded]
     if result.feature_schema != expected:
         raise ValueError("Схема признаков должна соответствовать входу модели")
