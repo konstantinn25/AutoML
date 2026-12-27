@@ -49,7 +49,7 @@ sequenceDiagram
             server -->> page: Панель конфигурации (параметры обучения)
             user ->> page: Нажимает «Подтвердить и запустить обучение»
             page ->> server: POST /chat/dialogs/{id}/launch-training (htmx)
-            server ->> server: Конфигурация уходит в worker (заглушка), статус - training
+            server ->> server: Подтверждение конфигурации и отправка задания в Celery, статус - training
             server -->> page: Обновлённая панель и меню
         end
     end

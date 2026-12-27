@@ -30,7 +30,7 @@ from server.service.errors import (
 )
 from server.service.graphs import Graph, GraphBuilder
 from server.service.prepare import TrainPreparer
-from server.service.worker import WorkerStub
+from server.service.worker import WorkerStub, submit_dialog
 from server.storage.datasets import DatasetRecord, DatasetStore
 from server.storage.dialogs import DialogRecord, DialogStatus, DialogStore
 from server.storage.messages import MessagesStore
@@ -90,6 +90,7 @@ class DialogService:
         graphs: GraphBuilder,
         preparer: TrainPreparer,
         worker: WorkerStub,
+        factory: DialogFactory = None,
     ) -> None:
         """Принимает хранилища, реестр графов, подготовитель train и заглушку worker."""
         self._messages = messages
@@ -98,6 +99,7 @@ class DialogService:
         self._graphs = graphs
         self._preparer = preparer
         self._worker = worker
+        self._factory = factory
 
     def start_dialog(
         self,
@@ -158,7 +160,7 @@ class DialogService:
 
         task = extract_task_definition(new_messages)
         config = extract_worker_payload(new_messages)
-        draft = extract_training_request(new_messages)
+        draft = extract_training_request(new_messages) if config is not None else None
 
         if draft is not None and dialog.split_id is None:
             # черновик настроек требует закреплённой версии выборок
@@ -234,7 +236,7 @@ class DialogService:
     def launch_training(
         self, db: Session | None, dialog_id: str, user_id: int
     ) -> DialogRecord:
-        """Отправляет согласованную конфигурацию в worker; заглушка запуска обучения."""
+        """Запускает обучение в Celery или сохраняет локальную конфигурацию без БД."""
         dialog = self._dialog(db, dialog_id, user_id)
 
         if dialog.status != "config_ready":
@@ -245,6 +247,11 @@ class DialogService:
         )
         if payload is None:
             raise InvalidDialogStateError("Конфигурация не найдена в истории диалога")
+
+        if db is not None and self._factory is not None:
+            job_id = submit_dialog(self._factory, user_id, dialog_id, payload)
+            updated = self._dialogs.update_status(db, dialog_id, "training")
+            return updated.model_copy(update={"job_id": job_id})
 
         self._worker.submit(dialog_id, payload)
 

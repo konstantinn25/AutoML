@@ -20,8 +20,8 @@ from automl_db.datasets import (
     register_dataset,
     start_profile,
 )
-from automl_db.schemas import SplitSpec
 from automl_db.session import session_factory
+from automl_db.split_plan import Shuffle, SplitPlan
 from data_analysis.dataset_analysis import profile_dataset
 from langchain_core.messages import AIMessage
 from pydantic import SecretStr
@@ -55,12 +55,12 @@ _SUBMIT_TASK = AIMessage(
     ],
 )
 
-_SPEC = SplitSpec(
+_SPEC = SplitPlan(
     target="label",
     problem_type="binary",
-    method="stratified",
-    split_params={"seed": 17},
-)
+    features=["a"],
+    rule=Shuffle(method="stratified", seed=17),
+).spec()
 
 
 class TestURLSettings(BaseSettings):
@@ -294,13 +294,14 @@ def test_chat_store_saves_history_and_draft(
             "confirmed"
         )
 
-    with factory.begin() as db:
-        _ = dialogs.get_or_create(db, user + 1, "c1")
+    other = _user(factory, "other")
+    with pytest.raises(LookupError), factory.begin() as db:
+        _ = dialogs.get_or_create(db, other, "c1")
 
     with factory.begin() as db:
-        assert messages_store.load_history(db, user + 1, session.dialog_id) == []
+        assert messages_store.load_history(db, other, session.dialog_id) == []
         with pytest.raises(LookupError):
-            _ = messages_store.save(db, user + 1, session.dialog_id, [])
+            _ = messages_store.save(db, other, session.dialog_id, [])
 
 
 def test_dataset_store_reads_owner_facts(

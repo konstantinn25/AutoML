@@ -75,6 +75,8 @@ services:
     environment:
       <<: *runtime
       AUTOML_JWT_SECRET: ${AUTOML_JWT_SECRET:?Set AUTOML_JWT_SECRET in .env}
+      AUTOML_AUTH_USERNAME: ${AUTOML_AUTH_USERNAME:?Set AUTOML_AUTH_USERNAME in .env}
+      AUTOML_AUTH_PASSWORD: ${AUTOML_AUTH_PASSWORD:?Set AUTOML_AUTH_PASSWORD in .env}
       AUTOML_LLM_MODEL: ${AUTOML_LLM_MODEL:-}
       AUTOML_LLM_API_KEY: ${AUTOML_LLM_API_KEY:-}
       AUTOML_LLM_BASE_URL: ${AUTOML_LLM_BASE_URL:-}
@@ -82,7 +84,7 @@ services:
     ports:
       - "127.0.0.1:${AUTOML_API_PORT:-8000}:8000"
     healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/healthz', timeout=3).close()"]
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
       interval: 10s
       timeout: 5s
       start_period: 15s

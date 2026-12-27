@@ -5,6 +5,7 @@ from collections.abc import Callable
 from automl_db.schemas import ProfileJob
 from langchain_core.language_models.chat_models import BaseChatModel
 from sqlalchemy import Engine
+from worker.profiling import run_profile_job
 
 from server.agent.llm import create_llm
 from server.service.dialog import DialogService
@@ -87,7 +88,13 @@ def build_container(
 
     if engine is not None or settings.database_url is not None:
         database = Database(settings, engine)
-        database.enqueue_profile = enqueue_profile
+
+        def profile(job: ProfileJob) -> None:
+            """Публикует профиль загрузки в общем хранилище."""
+            assert database is not None
+            run_profile_job(database.factory, database.storage_root, job)
+
+        database.enqueue_profile = enqueue_profile or profile
 
     llm_factory = _llm_factory(settings, llm)
 
@@ -126,6 +133,7 @@ def build_container(
         datasets=datasets,
         graphs=graphs,
         preparer=preparer,
+        factory=database.factory if database else None,
         worker=worker,
     )
 

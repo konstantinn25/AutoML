@@ -15,7 +15,7 @@ from automl_db.session import make_engine
 from server.celery_client import create_celery_client
 
 url = "http://127.0.0.1:8000"
-with urlopen(url + "/healthz", timeout=5) as response:
+with urlopen(url + "/health", timeout=5) as response:
     assert json.load(response) == {"status": "ok"}
 with urlopen(url + "/docs", timeout=5) as response:
     assert response.status == 200
@@ -26,7 +26,7 @@ except HTTPError as exc:
         raise
 else:
     raise RuntimeError("GET /models доступен без JWT")
-print("OK: /healthz 200, /docs 200, /models 401")
+print("OK: /health 200, /docs 200, /models 401")
 
 heads = set(ScriptDirectory.from_config(Config("alembic.ini")).get_heads())
 with make_engine().connect() as db:

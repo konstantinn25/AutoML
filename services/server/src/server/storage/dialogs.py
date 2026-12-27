@@ -38,6 +38,9 @@ class DialogRecord(BaseModel):
     split_id: int | None = Field(
         default=None, description="Закреплённая версия подготовленных выборок"
     )
+    job_id: int | None = Field(
+        default=None, description="Номер задания в ответе на запуск"
+    )
     revision: int = Field(
         default=0, ge=0, description="Версия истории для оптимистичной записи"
     )
