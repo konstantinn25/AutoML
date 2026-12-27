@@ -5,6 +5,7 @@ from pathlib import Path
 from secrets import compare_digest
 from typing import Annotated, Any
 
+from automl_db import training
 from automl_db.chats import get_user_by_login
 from fastapi import (
     APIRouter,
@@ -15,7 +16,12 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import RedirectResponse, Response, StreamingResponse
+from fastapi.responses import (
+    HTMLResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from langchain_core.messages import AnyMessage
 from sqlalchemy.orm import Session
 
@@ -168,7 +174,7 @@ async def create_dialog(
     """
     Открывает диалог пользователя по загруженному файлу датасета.
 
-    В режиме PostgreSQL файл публикуется тем же путём, что и POST /datasets,
+    В режиме PostgreSQL файл публикуется тем же путём, что и POST /api/v1/datasets,
     а профилирование выполняет worker: до публикации структуры диалог не
     открывается. В локальном режиме файл сохраняется в каталоге загрузок
     и профилируется при регистрации. Диалог уникален для пары
@@ -329,6 +335,34 @@ def launch_training(
     return _render(request, "partials/chat_pane_with_menu.html", context)
 
 
+@router.get("/chat/dialogs/{dialog_id}/training", response_class=HTMLResponse)
+def training_card(
+    dialog_id: str, request: Request, user: CurrentUser, db: OptionalDbSession
+) -> Response:
+    """Обновляет только карточку задания владельца диалога."""
+    record = _get_owned_dialog(_container(request), db, dialog_id, user.user_id)
+    context = _training_context(db, user.user_id, record)
+    if not context:
+        raise HTTPException(404, "Задание не найдено")
+    return _render(request, "partials/training.html", context)
+
+
+def _training_context(
+    db: Session | None, user_id: int, record: DialogRecord
+) -> dict[str, Any]:
+    """Восстанавливает состояние обучения и опубликованные метрики из БД."""
+    if db is None or record.status != "training":
+        return {}
+    job = training.dialog_job(db, user_id, record.dialog_id)
+    if job is None:
+        return {}
+    context: dict[str, Any] = {"dialog_id": record.dialog_id, "job": job}
+    if job.status == "completed":
+        model, metrics, _ = training.get_results(db, user_id, job.id)
+        context.update(model_name=model.name, model_id=model.id, metrics=metrics)
+    return context
+
+
 def _render(
     request: Request,
     name: str,
@@ -434,7 +468,7 @@ def _build_dialog_context(
         "dialog_id": record.dialog_id,
         "dialog_view": next(view for view in dialogs if view.id == record.dialog_id),
         "chat": build_chat_view(history),
-        "job_id": record.job_id,
+        **_training_context(db, user_id, record),
         "confirmation": _build_confirmation_for(record, history),
         "config_panel": _build_config_panel_for(record, history),
         "error": None,

@@ -8,10 +8,13 @@
     {% elif dialog_view.status == "config_ready" %}
     <span class="dialog-status">Конфигурация готова</span>
     {% elif dialog_view.status == "training" %}
-    <span class="dialog-status">Обучение запущено{% if job_id %} · Задание №{{ job_id }}{% endif %}</span>
+    <span class="dialog-status">{% if job %}Задание №{{ job.id }}{% else %}Обучение запущено{% endif %}</span>
     {% endif %}
   </header>
   {% include "partials/messages.html" %}
+  {% if job %}
+  {% include "partials/training.html" %}
+  {% endif %}
   {% if confirmation %}
   {% include "partials/confirm_block.html" %}
   {% endif %}

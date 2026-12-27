@@ -51,6 +51,11 @@ sequenceDiagram
             page ->> server: POST /chat/dialogs/{id}/launch-training (htmx)
             server ->> server: Подтверждение конфигурации и отправка задания в Celery, статус - training
             server -->> page: Обновлённая панель и меню
+            loop Пока задание в очереди или выполняется
+                page ->> server: GET /chat/dialogs/{id}/training каждые 3 секунды
+                server ->> db: Проверяет владельца, читает задание и результат
+                server -->> page: Карточка статуса, метрики или сообщение об ошибке
+            end
         end
     end
 ```
