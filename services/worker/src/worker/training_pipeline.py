@@ -138,8 +138,7 @@ def _build_result(
             Metric(dataset_part="test", metric_name=name, metric_value=float(value))
         )
 
-    config = inputs.payload.config
-    excluded = {inputs.spec.target, *config.get("ignored_columns", [])}
+    excluded = {inputs.spec.target, *inputs.payload.ignored_columns}
     return FinishedTraining(
         name=evaluation["model"],
         model_path=key,
