@@ -23,7 +23,6 @@ from prepare_training_case import prepare
 from pydantic import SecretStr
 from server.api import forward
 from server.api import training as routes
-from server.api.database import StorageSettings
 from server.main import create_app
 from server.settings import Settings
 from training_http_case import check, check_forward, check_history
@@ -71,8 +70,9 @@ def main() -> None:
             engine = db.connection().engine
         app = create_app(
             engine=engine,
-            settings=Settings(llm_model=None),
-            storage_settings=StorageSettings(jwt_secret=SecretStr(secret)),
+            settings=Settings(
+                llm_model=None, jwt_secret=SecretStr(secret), storage_root=root
+            ),
         )
         with (
             isolated_worker(factory, root) as queue,

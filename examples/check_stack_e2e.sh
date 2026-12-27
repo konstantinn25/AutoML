@@ -34,6 +34,9 @@ YAML
 POSTGRES_PASSWORD=$(openssl rand -hex 32)
 AUTOML_JWT_SECRET=$(openssl rand -hex 32)
 AUTOML_REDIS_PASSWORD=$(openssl rand -hex 32)
+export AUTOML_AUTH_USERNAME=stack_demo
+AUTOML_AUTH_PASSWORD=$(openssl rand -hex 24)
+export AUTOML_AUTH_PASSWORD
 export POSTGRES_PASSWORD AUTOML_JWT_SECRET AUTOML_REDIS_PASSWORD
 unset AUTOML_LLM_API_KEY AUTOML_LLM_MODEL AUTOML_LLM_BASE_URL AUTOML_API_PORT
 compose=(docker compose --env-file "$tmp/empty.env" -p "$project" -f compose.yaml -f "$tmp/test.yaml")

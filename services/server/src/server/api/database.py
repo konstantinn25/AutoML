@@ -44,7 +44,10 @@ router = APIRouter(
 )
 
 
-@router.get("/history")
+history_router = APIRouter(tags=["История"], responses=router.responses)
+
+
+@history_router.get("/history")
 def read_history(
     owner: Owner, db: DbSession, filters: Annotated[HistoryQuery, Query()]
 ) -> HistoryPage:
@@ -52,7 +55,7 @@ def read_history(
     return history.list_history(db, owner, filters)
 
 
-@router.delete(
+@history_router.delete(
     "/history",
     responses={422: {"description": "Очистка истории не принимает параметры запроса"}},
 )

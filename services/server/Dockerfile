@@ -16,11 +16,13 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 COPY packages/automl-core/src/ packages/automl-core/src/
 COPY packages/automl-db/src/ packages/automl-db/src/
+COPY services/worker/src/ services/worker/src/
 COPY services/server/src/ services/server/src/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --package server --no-dev --no-editable
 
 FROM base AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 RUN groupadd --gid 10001 automl \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin automl \
     && install -d -o automl -g automl /data

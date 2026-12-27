@@ -110,7 +110,9 @@ class DbSplitPreparer:
         """Строит план разбиения по структуре профиля и подтверждённой задаче."""
         columns = record.facts.structure.columns
         categorical = [
-            name for name, column in columns.items() if column.dtype == "category"
+            name
+            for name, column in columns.items()
+            if name != task.target and column.dtype == "category"
         ]
 
         return SplitPlan(

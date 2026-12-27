@@ -65,5 +65,5 @@ def launch_training(
     user: CurrentUser,
     db: OptionalDbSession,
 ) -> DialogRecord:
-    """Отправляет согласованную конфигурацию в worker; заглушка запуска обучения."""
+    """Запускает обучение по подтверждённой конфигурации."""
     return container.dialog_service.launch_training(db, dialog_id, user.user_id)

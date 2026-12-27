@@ -887,10 +887,15 @@ def test_upload_dataset(
         archive.writestr("a.csv", raw)
         archive.writestr("folder/b.csv", b"a,b\n1,2\n")
     settings = Settings(storage_root=tmp_path, jwt_secret=SecretStr(SECRET))
-    with TestClient(create_app(settings, engine=engine)) as client:
+    with TestClient(
+        create_app(settings, engine=engine, enqueue_profile=lambda _job: None)
+    ) as client:
         for name, content in [("data.CSV", raw), ("batch.zip", buf.getvalue())]:
             response = client.post(
-                "/api/v1/datasets", files={"file": (name, content)}, headers=auth
+                "/api/v1/datasets",
+                files={"file": (name, content)},
+                headers=auth,
+                data={"member": "a.csv"} if name.endswith(".zip") else {},
             )
             assert response.status_code == 201
             key = response.json()["dataset_id"]
@@ -1636,3 +1641,82 @@ def test_history_bounds(engine: Engine, factory: sessionmaker[Session]) -> None:
             assert valid.json()["items"] == []
             response = client.get("/history", params={field: 2**63}, headers=headers)
             assert response.status_code == 422
+
+
+def test_web_training_dispatch(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Вход, CSV, разбиение и запуск задания из веб-диалога с реальной БД."""
+    import re
+    from unittest.mock import MagicMock
+
+    from automl_core.training_queue import TRAINING_TASK
+    from server.service import worker
+
+    broker = MagicMock()
+    monkeypatch.setattr(worker, "create_celery_client", lambda: broker)
+    llm = ScriptedChatModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "task",
+                        "name": "submit_task",
+                        "args": {"target": "label", "problem_type": "binary"},
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "config",
+                        "name": "submit_config",
+                        "args": {"target": "label", "task_type": "binary"},
+                    }
+                ],
+            ),
+        ]
+    )
+    settings = Settings(
+        storage_root=tmp_path,
+        jwt_secret=SecretStr(SECRET),
+        auth_username="web_demo",
+        auth_password=SecretStr("test-only"),
+    )
+    credentials = {"username": "web_demo", "password": "test-only"}
+    raw = "a,z,label\n" + "".join(
+        f"{i % 7},{i % 9},{int(i % 9 + i % 7 > 6)}\n" for i in range(180)
+    )
+    with TestClient(create_app(settings, engine=engine, llm=llm)) as client:
+        token = client.post("/api/v1/token", json=credentials).json()["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        assert client.post("/login", data=credentials).status_code == 200
+        upload = client.post("/chat/dialogs", files={"file": ("demo.csv", raw)})
+        match = re.search(r"/chat/dialogs/([0-9a-f-]{36})", upload.text)
+        assert match
+        path = match.group(0)
+        assert (
+            client.post(
+                path + "/messages", data={"message": "Классификация"}
+            ).status_code
+            == 200
+        )
+        assert "Конфигурация готова" in client.post(path + "/confirm-task").text
+        launched = client.post(path + "/launch-training")
+        broker.send_task.assert_called_once()
+        assert broker.send_task.call_args.args == (TRAINING_TASK,)
+        job_id = broker.send_task.call_args.kwargs["kwargs"]["job_id"]
+        assert f"Задание №{job_id}" in launched.text
+        assert (
+            client.get(f"/training/{job_id}", headers=headers).json()["status"]
+            == "pending"
+        )
+        assert (
+            client.post(
+                f"/api/v1/chat/{match[1]}/launch-training", headers=headers
+            ).status_code
+            == 409
+        )
+        broker.send_task.assert_called_once()

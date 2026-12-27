@@ -40,6 +40,7 @@ PY
 
 # Включаем режим БД без LLM. Для этих маршрутов подключение к БД не требуется.
 id=$(docker run --detach --network none \
+    -e AUTOML_JWT_SECRET="$(openssl rand -hex 32)" \
     -e AUTOML_DATABASE_URL=postgresql+psycopg://automl@127.0.0.1/automl_test \
     automl-server:local)
 trap 'docker rm -f "$id" >/dev/null' EXIT
@@ -50,11 +51,11 @@ from importlib.util import find_spec
 from urllib.error import URLError
 from urllib.request import urlopen
 
-assert find_spec("worker") is None and find_spec("autogluon") is None
+assert find_spec("worker") is not None
 base = "http://127.0.0.1:8000"
 for attempt in range(60):
     try:
-        with urlopen(base + "/healthz", timeout=2) as response:
+        with urlopen(base + "/health", timeout=2) as response:
             assert json.load(response) == {"status": "ok"}
         break
     except URLError:
@@ -65,8 +66,8 @@ with urlopen(base + "/docs", timeout=5) as response:
     assert response.status == 200
 with urlopen(base + "/openapi.json", timeout=5) as response:
     paths = json.load(response)["paths"]
-    assert {"/training", "/models", "/forward", "/history"} <= paths.keys()
-print("OK: /healthz, /docs, /openapi.json")
+    assert {"/training", "/models", "/forward", "/history", "/api/v1/token"} <= paths.keys()
+print("OK: /health, /docs, /openapi.json")
 PY
 then
     docker logs "$id"

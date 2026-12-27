@@ -21,4 +21,4 @@ def test_info_returns_service_description(
     assert payload["name"] == "AutoML Server"
     assert isinstance(payload["version"], str)
     assert payload["version"]
-    assert payload["description"]
+    assert "AutoGluon Tabular" in payload["description"]

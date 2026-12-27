@@ -8,7 +8,6 @@ from typing import Annotated, Any
 from automl_db.chats import get_user_by_login
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     File,
     Form,
     HTTPException,
@@ -163,7 +162,6 @@ async def chat_page(
 async def create_dialog(
     request: Request,
     user: CurrentUser,
-    background: BackgroundTasks,
     db: OptionalDbSession,
     file: Annotated[UploadFile, File(description="CSV или ZIP с таблицей датасета")],
 ) -> Response:
@@ -181,9 +179,7 @@ async def create_dialog(
     if not file.filename:
         return _start_error(request, _UPLOAD_MISSING_ERROR)
 
-    dataset_id, upload_error = await _register_upload(
-        request, background, user.user_id, file
-    )
+    dataset_id, upload_error = await _register_upload(request, user.user_id, file)
 
     if dataset_id is None:
         return _start_error(request, upload_error or _UPLOAD_READ_ERROR)
@@ -303,24 +299,23 @@ async def confirm_task(
 
 
 @router.post("/chat/dialogs/{dialog_id}/launch-training")
-async def launch_training(
+def launch_training(
     dialog_id: str,
     request: Request,
     user: CurrentUser,
     db: OptionalDbSession,
 ) -> Response:
-    """Отправляет согласованную конфигурацию в worker; заглушка запуска обучения."""
+    """Запускает обучение по подтверждённой конфигурации."""
     container = _container(request)
 
     _ = _get_owned_dialog(container, db, dialog_id, user.user_id)
 
     error: str | None = None
     try:
-        _ = container.dialog_service.launch_training(db, dialog_id, user.user_id)
+        record = container.dialog_service.launch_training(db, dialog_id, user.user_id)
     except DialogError as dialog_error:
         error = str(dialog_error)
-
-    record = _get_owned_dialog(container, db, dialog_id, user.user_id)
+        record = _get_owned_dialog(container, db, dialog_id, user.user_id)
 
     context = _build_dialog_context(
         container,
@@ -356,17 +351,15 @@ def _start_error(request: Request, message: str) -> Response:
 
 async def _register_upload(
     request: Request,
-    background: BackgroundTasks,
     user_id: int,
     file: UploadFile,
 ) -> tuple[str | None, str | None]:
     """
     Публикует загруженный файл; возвращает пару (датасет, текст ошибки).
 
-    В режиме PostgreSQL используется путь POST /datasets: файл попадает
-    на общий том, запись - в Metadata DB, а задание профилирования - в
-    очередь worker. В локальном режиме датасет регистрируется сразу со
-    структурным профилем. Датасет None означает ошибку загрузки.
+    В режиме PostgreSQL файл сохраняется на общем томе. До открытия диалога
+    сервер ожидает публикации профиля в отдельном потоке. В локальном режиме
+    датасет регистрируется в памяти.
     """
     container = _container(request)
     database = container.database
@@ -393,7 +386,7 @@ async def _register_upload(
         if job is None:
             return None, _UPLOAD_ZIP_ERROR
 
-        background.add_task(
+        await asyncio.to_thread(
             submit_profile, database.factory, database.enqueue_profile, job
         )
 
@@ -441,6 +434,7 @@ def _build_dialog_context(
         "dialog_id": record.dialog_id,
         "dialog_view": next(view for view in dialogs if view.id == record.dialog_id),
         "chat": build_chat_view(history),
+        "job_id": record.job_id,
         "confirmation": _build_confirmation_for(record, history),
         "config_panel": _build_config_panel_for(record, history),
         "error": None,

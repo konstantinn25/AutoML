@@ -15,7 +15,7 @@ from sqlalchemy import Engine
 from server.api.auth import router as auth_router
 from server.api.chat import router as chat_router
 from server.api.configurations import router as configurations_router
-from server.api.database import install_database_error_handlers
+from server.api.database import history_router, install_database_error_handlers
 from server.api.database import router as data_router
 from server.api.dialogs import router as dialogs_router
 from server.api.errors import install_dialog_error_handlers
@@ -30,7 +30,7 @@ _STATIC_DIR = Path(__file__).parent / "web" / "static"
 
 _SERVICE_DESCRIPTION = (
     "Сервис автоматической конфигурации ML-пайплайнов "
-    "на основе запросов на естественном языке"
+    "на основе запросов на естественном языке. Обучение табличных моделей AutoGluon Tabular и получение предсказаний."
 )
 
 
@@ -91,10 +91,11 @@ def create_app(
         settings or Settings(), engine=engine, llm=llm, enqueue_profile=enqueue_profile
     )
 
-    _validate_auth_settings(container.settings, database=container.database is not None)
-
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        _validate_auth_settings(
+            container.settings, database=container.database is not None
+        )
         _ = app
         database = container.database
 
@@ -124,6 +125,8 @@ def create_app(
     app.include_router(chat_router, prefix="/api/v1")
     app.include_router(training_router)
     app.include_router(forward_router)
+    app.include_router(history_router)
+    app.include_router(history_router, prefix="/api/v1", include_in_schema=False)
     app.include_router(web_router)
 
     app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
